@@ -1,0 +1,121 @@
+name: CI & Release
+
+on:
+  push:
+    branches:
+      - main
+    paths-ignore:
+      - 'AGENTS.md'
+      - '**/AGENTS.md'
+  pull_request:
+    branches:
+      - main
+    paths-ignore:
+      - 'AGENTS.md'
+      - '**/AGENTS.md'
+  schedule:
+    - cron: "17 6 * * 1"   # weekly: catch Home Assistant / harness drift
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    name: Lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.14"
+      - name: Install ruff
+        run: pip install ruff
+      - name: Ruff check
+        run: ruff check custom_components/ tests/
+      - name: Ruff format check
+        run: ruff format --check custom_components/ tests/
+
+  test:
+    name: Test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.14"
+          cache: pip
+      - name: Install dependencies
+        run: |
+          pip install --upgrade pip
+          pip install -r requirements_test.txt
+      - name: Run tests with coverage
+        run: pytest tests/ -v --tb=short --cov=custom_components --cov-report=term-missing
+
+  hacs:
+    name: HACS
+    runs-on: ubuntu-latest
+    steps:
+      - name: Validate HACS repository
+        uses: hacs/action@main
+        with:
+          category: integration
+
+  hassfest:
+    name: Hassfest
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Validate Home Assistant integration
+        uses: home-assistant/actions/hassfest@master
+
+  release:
+    name: Release
+    needs: [lint, test, hacs, hassfest]
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - name: Get current version from manifest
+        id: version
+        run: echo "current=$(jq -r '.version' custom_components/home_dashboard/manifest.json)" >> "$GITHUB_OUTPUT"
+      - name: Decide release version (release manifest as-is if its tag is new, else bump patch)
+        id: bump
+        run: |
+          CURRENT="${{ steps.version.outputs.current }}"
+          if git rev-parse "v$CURRENT" >/dev/null 2>&1; then
+            IFS='.' read -r MAJOR MINOR PATCH <<< "$CURRENT"
+            NEW_VERSION="${MAJOR}.${MINOR}.$((PATCH + 1))"
+            jq --arg v "$NEW_VERSION" '.version = $v' custom_components/home_dashboard/manifest.json > tmp.json
+            mv tmp.json custom_components/home_dashboard/manifest.json
+          else
+            NEW_VERSION="$CURRENT"
+          fi
+          echo "new=$NEW_VERSION" >> "$GITHUB_OUTPUT"
+      - name: Commit version bump
+        id: commit
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add custom_components/home_dashboard/manifest.json
+          git diff --cached --quiet && echo "No bump needed" || { git commit -m "Bump version to ${{ steps.bump.outputs.new }}"; git push; }
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - name: Create zip for HACS
+        run: |
+          cd custom_components/home_dashboard
+          zip -r ../../home_dashboard.zip . -x "__pycache__/*" "*.pyc"
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.bump.outputs.new }}
+          target_commitish: ${{ steps.commit.outputs.sha }}
+          name: v${{ steps.bump.outputs.new }}
+          body: |
+            Automated release v${{ steps.bump.outputs.new }}
+
+            Commit: ${{ github.sha }}
+          files: home_dashboard.zip
+          generate_release_notes: true

@@ -1,0 +1,7 @@
+{
+  "name": "Home Dashboard",
+  "render_readme": true,
+  "homeassistant": "2025.6.0",
+  "zip_release": true,
+  "filename": "home_dashboard.zip"
+}
