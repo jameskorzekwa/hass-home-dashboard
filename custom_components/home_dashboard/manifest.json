@@ -1,0 +1,16 @@
+{
+  "domain": "home_dashboard",
+  "name": "Home Dashboard",
+  "codeowners": [
+    "@jameskorzekwa"
+  ],
+  "config_flow": true,
+  "dependencies": [],
+  "documentation": "https://github.com/jameskorzekwa/hass-home-dashboard",
+  "integration_type": "service",
+  "iot_class": "calculated",
+  "issue_tracker": "https://github.com/jameskorzekwa/hass-home-dashboard/issues",
+  "requirements": [],
+  "single_config_entry": true,
+  "version": "0.1.0"
+}

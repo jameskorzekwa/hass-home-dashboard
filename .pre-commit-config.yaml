@@ -1,0 +1,24 @@
+# Local enforcement (uses the project's own venv tools).
+# Install: pip install pre-commit && pre-commit install && pre-commit install --hook-type pre-push
+default_install_hook_types: [pre-commit, pre-push]
+repos:
+  - repo: local
+    hooks:
+      - id: ruff-check
+        name: ruff check
+        entry: python3 -m ruff check
+        language: system
+        types: [python]
+        files: ^(custom_components|tests)/.*\.py$
+      - id: ruff-format
+        name: ruff format
+        entry: python3 -m ruff format
+        language: system
+        types: [python]
+        files: ^(custom_components|tests)/.*\.py$
+      - id: pytest
+        name: pytest (full suite, pre-push)
+        entry: python3 -m pytest tests/ -q
+        language: system
+        pass_filenames: false
+        stages: [pre-push]

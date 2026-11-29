@@ -1,0 +1,29 @@
+{
+  "entity": {
+    "binary_sensor": {
+      "security_problem": { "default": "mdi:shield-check", "state": { "on": "mdi:shield-alert" } }
+    },
+    "sensor": {
+      "security": {
+        "default": "mdi:shield-check",
+        "state": {
+          "info": "mdi:shield-check",
+          "warn": "mdi:shield-alert-outline",
+          "alert": "mdi:shield-alert",
+          "critical": "mdi:alarm-light"
+        }
+      },
+      "attention": { "default": "mdi:bell-ring-outline" },
+      "bedtime": { "default": "mdi:weather-night" },
+      "context": {
+        "default": "mdi:home-clock-outline",
+        "state": {
+          "morning": "mdi:weather-sunset-up",
+          "bedtime": "mdi:weather-night",
+          "night": "mdi:weather-night",
+          "away": "mdi:airplane"
+        }
+      }
+    }
+  }
+}

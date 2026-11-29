@@ -1,0 +1,64 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Home Dashboard",
+        "description": "Choose the people whose presence counts for home/away (leave out wall tablets and other device-only persons).",
+        "data": {
+          "people": "People"
+        }
+      }
+    },
+    "abort": {
+      "already_configured": "Home Dashboard is already set up.",
+      "single_instance_allowed": "Home Dashboard is already set up."
+    }
+  },
+  "entity": {
+    "binary_sensor": {
+      "security_problem": {
+        "name": "Security problem"
+      }
+    },
+    "sensor": {
+      "security": {
+        "name": "Security",
+        "state": {
+          "ok": "All secure",
+          "info": "Note",
+          "warn": "Warning",
+          "alert": "Alert",
+          "critical": "Critical"
+        }
+      },
+      "attention": {
+        "name": "Attention"
+      },
+      "bedtime": {
+        "name": "Bedtime"
+      },
+      "context": {
+        "name": "Context",
+        "state": {
+          "day": "Day",
+          "evening": "Evening",
+          "night": "Night",
+          "bedtime": "Bedtime",
+          "morning": "Morning",
+          "away": "Away"
+        }
+      }
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Household",
+        "description": "Choose the people whose presence counts for home/away.",
+        "data": {
+          "people": "People"
+        }
+      }
+    }
+  }
+}

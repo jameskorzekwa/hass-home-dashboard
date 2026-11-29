@@ -1,0 +1,61 @@
+"""The Home Dashboard integration.
+
+Phase 1: a rules engine that turns the house's raw entities into a security
+verdict, actionable attention items, a bedtime checklist and a time-of-day
+context, exposed as entities. Phase 2 adds the "Home" panel that renders them.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+import logging
+
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import Platform
+from homeassistant.core import HomeAssistant
+
+from .const import CONF_PEOPLE, ENGINE_KEY, HOUSE
+from .engine import HouseEngine
+from .rules import HouseConfig, NamedEntity
+
+_LOGGER = logging.getLogger(__name__)
+
+PLATFORMS: list[Platform] = [Platform.BINARY_SENSOR, Platform.SENSOR]
+
+type HomeDashboardConfigEntry = ConfigEntry[HouseEngine]
+
+
+def house_for_entry(hass: HomeAssistant, entry: ConfigEntry) -> HouseConfig:
+    """The house map with the household members chosen for this entry."""
+    people_ids = list(entry.options.get(CONF_PEOPLE) or hass.states.async_entity_ids("person"))
+    people = []
+    for entity_id in people_ids:
+        state = hass.states.get(entity_id)
+        full = str(state.attributes.get("friendly_name") or "") if state else ""
+        first = full.split()[0] if full.strip() else entity_id.split(".", 1)[1].split("_")[0].capitalize()
+        people.append(NamedEntity(entity_id, first))
+    return dataclasses.replace(HOUSE, people=tuple(people))
+
+
+async def async_setup_entry(hass: HomeAssistant, entry: HomeDashboardConfigEntry) -> bool:
+    """Set up the Home dashboard from a config entry."""
+    engine = HouseEngine(hass, house_for_entry(hass, entry))
+    await engine.async_start()
+    entry.runtime_data = engine
+    hass.data[ENGINE_KEY] = engine
+    entry.async_on_unload(entry.add_update_listener(_async_options_updated))
+    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    return True
+
+
+async def _async_options_updated(hass: HomeAssistant, entry: HomeDashboardConfigEntry) -> None:
+    await hass.config_entries.async_reload(entry.entry_id)
+
+
+async def async_unload_entry(hass: HomeAssistant, entry: HomeDashboardConfigEntry) -> bool:
+    """Unload a config entry."""
+    unloaded = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+    if unloaded:
+        await entry.runtime_data.async_stop()
+        hass.data.pop(ENGINE_KEY, None)
+    return unloaded
