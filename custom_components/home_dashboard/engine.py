@@ -22,21 +22,21 @@ from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import async_track_time_interval
 from homeassistant.util import dt as dt_util
 
-from .const import DEBOUNCE_SECONDS, REFRESH_INTERVAL_SECONDS, SIGNAL_UPDATED, SLEEP_LIGHTS_LABEL
+from .const import DEBOUNCE_SECONDS, REFRESH_INTERVAL_SECONDS, SLEEP_LIGHTS_LABEL
 from .rules import EntityState, HouseConfig, HouseReport, evaluate
 
 _LOGGER = logging.getLogger(__name__)
 
-# Entity-id prefixes whose members the rules scan as a group.
 _RESOLVE_EVERY = 10  # re-resolve dynamic entity sets every N refresh ticks
 
 
 class HouseEngine:
     """Runs the house rules and holds the latest report."""
 
-    def __init__(self, hass: HomeAssistant, house: HouseConfig) -> None:
+    def __init__(self, hass: HomeAssistant, house: HouseConfig, signal: str) -> None:
         self.hass = hass
         self.house = house
+        self.signal = signal
         self.report: HouseReport | None = None
         self._tracked: set[str] = set()
         self._sleep_lights: list[str] = []
@@ -66,12 +66,17 @@ class HouseEngine:
             async_track_time_interval(self.hass, self._on_tick, timedelta(seconds=REFRESH_INTERVAL_SECONDS))
         )
 
-    async def async_stop(self) -> None:
-        """Stop listening."""
+    @callback
+    def async_stop(self) -> None:
+        """Stop listening (idempotent)."""
         for unsub in self._unsubs:
             unsub()
         self._unsubs.clear()
-        self._debouncer.async_cancel()
+        shutdown = getattr(self._debouncer, "async_shutdown", None)
+        if shutdown is not None:
+            shutdown()
+        else:  # pragma: no cover - older Home Assistant
+            self._debouncer.async_cancel()
 
     # ----------------------------------------------------------------- tracking
 
@@ -121,6 +126,8 @@ class HouseEngine:
 
     @callback
     def _on_tick(self, _now: Any) -> None:
+        if not self._unsubs:
+            return
         self._ticks += 1
         if self._ticks % _RESOLVE_EVERY == 0:
             self._resolve_dynamic()
@@ -149,9 +156,10 @@ class HouseEngine:
                 light_floors=self._light_floors,
             )
         except Exception:  # noqa: BLE001 - a rules bug must not take the integration down
-            _LOGGER.exception("Home dashboard rules failed")
-            return
-        async_dispatcher_send(self.hass, SIGNAL_UPDATED)
+            # Never keep showing a stale verdict: go unavailable until the rules run again.
+            _LOGGER.exception("Home dashboard rules failed; entities are unavailable until the next good run")
+            self.report = None
+        async_dispatcher_send(self.hass, self.signal)
 
     @property
     def tracked(self) -> frozenset[str]:

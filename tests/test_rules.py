@@ -115,6 +115,23 @@ def test_context_modes(now, awake, alarm, people, mode) -> None:
     assert build_context(s, HOUSE, now, TZ).mode == mode
 
 
+def test_mode_labels_before_dawn_and_after_waking_in_the_dark() -> None:
+    early = datetime(2026, 11, 29, 10, 30, tzinfo=UTC)  # 03:30 local, disarmed
+    s = base(early)
+    assert build_context(s, HOUSE, early, TZ).mode == "night"
+    six = datetime(2026, 11, 29, 13, 0, tzinfo=UTC)  # 06:00 local, dark, already awake
+    s = base(six)
+    assert build_context(s, HOUSE, six, TZ).mode == "day"
+
+
+def test_naive_sun_times_are_ignored() -> None:
+    s = base(LATE)
+    s["sensor.home2_sun_dawn"] = st("2026-11-29T06:30:01", now=LATE)
+    s["sensor.home2_sun_dusk"] = st("2026-11-29T16:54:11", now=LATE)
+    s["sun.sun"] = st("below_horizon", now=LATE)
+    assert build_context(s, HOUSE, LATE, TZ).night is True
+
+
 def test_context_falls_back_to_sun_when_sun2_is_stale() -> None:
     s = base(LATE)
     s["sensor.home2_sun_dawn"] = st("2026-11-20T13:30:01+00:00", now=LATE)
@@ -154,6 +171,20 @@ def test_garage_open_at_night_is_alert_immediately() -> None:
     assert issue.detail == "after dark"
 
 
+def test_garage_closing_grace_then_stuck() -> None:
+    s = base()
+    s["cover.garage_main_garage_door"] = st("closing", minutes_ago=0.5)
+    assert run(s).security.level == LEVEL_OK
+    s["cover.garage_main_garage_door"] = st("closing", minutes_ago=5)
+    issue = run(s).security.issues[0]
+    assert issue.title == "Main garage not closed"
+    assert issue.detail == "stuck closing"
+    assert issue.severity is Severity.WARN
+    s["cover.garage_main_garage_door"] = st("closing", minutes_ago=120)
+    assert run(s).security.issues[0].severity is Severity.ALERT
+    assert run(s).security.stats["garages"]["closed"] == 1
+
+
 def test_garage_unavailable_is_unknown_not_closed() -> None:
     s = base()
     s["cover.workshop_garage_door"] = st("unavailable")
@@ -177,7 +208,8 @@ def test_unlocked_door_merges_sources_and_flags_disagreement() -> None:
     assert issue.title == "Back door unlocked"
     assert issue.detail == "lock sources disagree"
     assert issue.severity is Severity.WARN
-    assert issue.action and issue.action.target == ("lock.mud_room_back_door_ble", "lock.mud_room_back_door")
+    # one physical lock -> command one (the first available, local) source
+    assert issue.action and issue.action.target == ("lock.mud_room_back_door_ble",)
     assert report.security.stats["doors"]["locked"] == 3
 
 
@@ -191,12 +223,34 @@ def test_unlocked_door_is_alert_when_armed_or_away_or_night() -> None:
         assert door_issue.severity is Severity.ALERT
 
 
-def test_locking_counts_as_locked_and_unlocking_as_unlocked() -> None:
+def test_locking_grace_then_not_confirmed_and_unlocking_is_unlocked() -> None:
     s = base()
-    s["lock.garage_garage_door_lock"] = st("locking")
+    s["lock.garage_garage_door_lock"] = st("locking", minutes_ago=0.5)
     assert run(s).security.level == LEVEL_OK
+    s["lock.garage_garage_door_lock"] = st("locking", minutes_ago=300)
+    issue = run(s).security.issues[0]
+    assert issue.title == "Garage entry lock not confirmed"
+    assert issue.detail == "stuck locking"
+    assert issue.sleep_handles is True
+    assert run(s).security.stats["doors"]["locked"] == 3
     s["lock.garage_garage_door_lock"] = st("unlocking")
     assert run(s).security.issues[0].title == "Garage entry unlocked"
+
+
+def test_door_since_is_the_oldest_unlocked_source() -> None:
+    s = base()
+    s["lock.mud_room_back_door_ble"] = st("unlocked", minutes_ago=120)
+    s["lock.mud_room_back_door"] = st("unlocked", minutes_ago=1)
+    back = next(d for d in run(s).security.doors if d.key == "back")
+    assert back.since == NOON - timedelta(minutes=120)
+
+
+def test_lock_action_skips_unavailable_sources() -> None:
+    s = base()
+    s["lock.front_hallway_front_door_ble"] = st("unavailable")
+    s["lock.front_hallway_front_door"] = st("unlocked")
+    issue = run(s).security.issues[0]
+    assert issue.action and issue.action.target == ("lock.front_hallway_front_door",)
 
 
 def test_jammed_lock_is_alert_and_not_fixed_by_sleep() -> None:
@@ -233,8 +287,20 @@ def test_door_contact_open_is_reported_and_unknown_contact_is_not_closed() -> No
 
     s = base()
     s["binary_sensor.basement_door_sensor"] = st("unavailable")
-    basement = next(d for d in run(s).security.doors if d.key == "basement")
+    report = run(s)
+    basement = next(d for d in report.security.doors if d.key == "basement")
     assert basement.open is None
+    issue = report.security.issues[0]
+    assert issue.title == "Basement door: door sensor offline"
+    assert issue.severity is Severity.WARN
+
+
+def test_door_contact_escalates_after_10_minutes() -> None:
+    s = base()
+    s["binary_sensor.mud_room_back_door_sensor"] = st("on", minutes_ago=3)
+    assert next(i for i in run(s).security.issues if i.key == "door_open:back").severity is Severity.WARN
+    s["binary_sensor.mud_room_back_door_sensor"] = st("on", minutes_ago=120)
+    assert next(i for i in run(s).security.issues if i.key == "door_open:back").severity is Severity.ALERT
 
 
 # --------------------------------------------------------------------------- openings, dog door, safety, alarm
@@ -270,6 +336,34 @@ def test_safety_sensor_is_critical_and_first() -> None:
     assert report.security.level == "critical"
     assert report.security.issues[0].title == "Smoke detected"
     assert report.security.safety_clear is False
+
+
+def test_offline_safety_sensor_is_not_clear() -> None:
+    s = base()
+    for x in HOUSE.safety:
+        s[x.entity_id] = st("unavailable")
+    report = run(s)
+    assert report.security.level == "warn"
+    assert report.security.safety_clear is None
+    assert report.security.issues[0].title.endswith(": sensor offline")
+
+
+def test_one_presence_unknown_is_not_away() -> None:
+    s = base()
+    s["person.alex"] = st("unavailable")
+    s["person.sam"] = st("not_home")
+    report = run(s)
+    assert report.context.away is False
+    assert report.context.presence_known is False
+    assert report.security.subtitle == "Disarmed · presence unknown"
+    assert report.security.level == LEVEL_OK
+
+
+def test_no_people_configured() -> None:
+    house = dataclasses.replace(HOUSE, people=())
+    report = evaluate(base(), house, NOON, TZ)
+    assert report.context.away is False
+    assert report.security.subtitle == "Disarmed · presence not set"
 
 
 def test_away_with_alarm_off_offers_arm_away() -> None:
@@ -327,6 +421,15 @@ def test_lock_batteries() -> None:
     assert items[0].severity is Severity.WARN
     assert items[1].severity is Severity.INFO
     assert "sensor.mud_room_vacuum_battery_level" not in critical_battery_entities(s, HOUSE)
+
+
+def test_battery_edge_cases() -> None:
+    s = base()
+    s["sensor.front_hallway_front_door_battery"] = st("nan", device_class="battery", friendly_name="Front Door Battery")
+    s["sensor.backyard_outdoor_thermometer_battery"] = st("3", device_class="battery")
+    s["sensor.kitchen_clock_battery"] = st("3", device_class="battery")
+    assert run(s).attention == ()
+    assert critical_battery_entities(s, HOUSE) == ["sensor.front_hallway_front_door_battery"]
 
 
 def test_laundry_finished_uses_run_status() -> None:

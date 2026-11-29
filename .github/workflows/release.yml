@@ -17,7 +17,7 @@ on:
     - cron: "17 6 * * 1"   # weekly: catch Home Assistant / harness drift
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   lint:
@@ -73,6 +73,8 @@ jobs:
     needs: [lint, test, hacs, hassfest]
     if: github.ref == 'refs/heads/main' && github.event_name == 'push'
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v5
         with:
@@ -94,11 +96,13 @@ jobs:
           fi
           echo "new=$NEW_VERSION" >> "$GITHUB_OUTPUT"
       - name: Commit version bump
+        id: commit
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add custom_components/home_dashboard/manifest.json
           git diff --cached --quiet && echo "No bump needed" || { git commit -m "Bump version to ${{ steps.bump.outputs.new }}"; git push; }
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - name: Create zip for HACS
         run: |
           cd custom_components/home_dashboard
@@ -107,6 +111,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ steps.bump.outputs.new }}
+          target_commitish: ${{ steps.commit.outputs.sha }}
           name: v${{ steps.bump.outputs.new }}
           body: |
             Automated release v${{ steps.bump.outputs.new }}

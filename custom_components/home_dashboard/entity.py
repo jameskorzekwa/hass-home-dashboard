@@ -7,7 +7,7 @@ from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.entity import Entity
 
-from .const import DOMAIN, NAME, SIGNAL_UPDATED
+from .const import DOMAIN, NAME
 from .engine import HouseEngine
 
 
@@ -36,7 +36,7 @@ class HomeDashboardEntity(Entity):
 
     async def async_added_to_hass(self) -> None:
         """Follow engine updates."""
-        self.async_on_remove(async_dispatcher_connect(self.hass, SIGNAL_UPDATED, self._handle_update))
+        self.async_on_remove(async_dispatcher_connect(self.hass, self._engine.signal, self._handle_update))
 
     @callback
     def _handle_update(self) -> None:

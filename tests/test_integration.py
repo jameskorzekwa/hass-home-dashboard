@@ -134,3 +134,46 @@ async def test_people_come_from_options_and_options_flow_reloads(hass: HomeAssis
     assert result["type"] is FlowResultType.CREATE_ENTRY
     await hass.async_block_till_done()
     assert [p.entity_id for p in entry.runtime_data.house.people] == ["person.alex"]
+
+
+async def test_rules_error_makes_entities_unavailable_not_stale(hass: HomeAssistant, freezer) -> None:
+    from unittest.mock import patch
+
+    _calm_house(hass)
+    await _setup(hass)
+    assert hass.states.get("sensor.home_dashboard_security").state == "ok"
+    with patch("custom_components.home_dashboard.engine.evaluate", side_effect=ValueError("boom")):
+        hass.states.async_set("cover.garage_main_garage_door", "open")
+        freezer.tick(timedelta(seconds=2))
+        async_fire_time_changed(hass, dt_util.utcnow())
+        await hass.async_block_till_done()
+        assert hass.states.get("sensor.home_dashboard_security").state == "unavailable"
+        assert hass.states.get("binary_sensor.home_dashboard_security_problem").state == "unavailable"
+    freezer.tick(timedelta(seconds=61))
+    async_fire_time_changed(hass, dt_util.utcnow())
+    await hass.async_block_till_done()
+    assert hass.states.get("sensor.home_dashboard_security").state in {"warn", "alert"}
+
+
+async def test_unload_stops_listening(hass: HomeAssistant, freezer) -> None:
+    _calm_house(hass)
+    entry = await _setup(hass)
+    engine = entry.runtime_data
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+    report = engine.report
+    hass.states.async_set("cover.garage_main_garage_door", "open")
+    freezer.tick(timedelta(seconds=120))
+    async_fire_time_changed(hass, dt_util.utcnow())
+    await hass.async_block_till_done()
+    assert engine.report is report
+
+
+async def test_empty_people_option_is_respected(hass: HomeAssistant) -> None:
+    _calm_house(hass)
+    entry = MockConfigEntry(domain=DOMAIN, data={}, options={CONF_PEOPLE: []}, title="Home Dashboard", unique_id=DOMAIN)
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert entry.runtime_data.house.people == ()
+    assert hass.states.get("sensor.home_dashboard_security").attributes["subtitle"] == "Disarmed · presence not set"

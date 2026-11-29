@@ -18,6 +18,7 @@ Design rules (approved with the owner, see README):
 
 from __future__ import annotations
 
+import math
 import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
@@ -105,6 +106,8 @@ class HouseConfig:
     critical_battery_pattern: str
     critical_battery_exclude: str
     garage_alert_after: timedelta = timedelta(minutes=15)
+    garage_motion_grace: timedelta = timedelta(minutes=2)
+    lock_motion_grace: timedelta = timedelta(seconds=60)
     opening_alert_after: timedelta = timedelta(minutes=10)
     car_unlocked_after: timedelta = timedelta(minutes=10)
     battery_warn_pct: float = 5
@@ -213,17 +216,19 @@ class HouseContext:
     late: bool
     morning: bool
     awake: bool
+    now_hour: int = 12
+    presence_known: bool = True
 
     @property
     def mode(self) -> str:
         """away | morning | bedtime | night | evening | day (drives the context card)."""
         if self.away:
             return "away"
-        if self.morning and not self.awake:
-            return "morning"
+        if self.morning:
+            return "day" if self.awake else "morning"
         if self.late and not self.armed:
             return "bedtime"
-        if self.late or (self.night and self.armed):
+        if self.late or (self.night and (self.armed or self.now_hour < 12)):
             return "night"
         if self.night:
             return "evening"
@@ -240,6 +245,7 @@ class HouseContext:
             "late": self.late,
             "morning": self.morning,
             "awake": self.awake,
+            "presence_known": self.presence_known,
         }
 
 
@@ -249,7 +255,7 @@ class DoorStatus:
 
     key: str
     name: str
-    lock: str  # locked | unlocked | jammed | unknown
+    lock: str  # locked | unlocked | jammed | pending | unknown
     open: bool | None  # None when every contact is unavailable (or there is none)
     disagree: bool
     sources: tuple[tuple[str, str, str], ...]  # (label, entity_id, state)
@@ -347,18 +353,20 @@ def _float(snapshot: Snapshot, entity_id: str) -> float | None:
     if is_bad(value):
         return None
     try:
-        return float(value)  # type: ignore[arg-type]
+        number = float(value)  # type: ignore[arg-type]
     except (TypeError, ValueError):
         return None
+    return number if math.isfinite(number) else None
 
 
 def _parse_dt(value: str | None) -> datetime | None:
     if is_bad(value):
         return None
     try:
-        return datetime.fromisoformat(value)  # type: ignore[arg-type]
+        parsed = datetime.fromisoformat(value)  # type: ignore[arg-type]
     except (TypeError, ValueError):
         return None
+    return parsed if parsed.tzinfo is not None else None
 
 
 def _since(snapshot: Snapshot, entity_id: str) -> datetime | None:
@@ -418,8 +426,10 @@ def build_context(snapshot: Snapshot, cfg: HouseConfig, now: datetime, tz: tzinf
     else:
         night = local.hour >= 18 or local.hour < 6
     home = tuple(p.entity_id for p in cfg.people if _value(snapshot, p.entity_id) == "home")
-    known_people = [p for p in cfg.people if not is_bad(_value(snapshot, p.entity_id))]
-    away = bool(known_people) and not home
+    presence_known = bool(cfg.people) and all(not is_bad(_value(snapshot, p.entity_id)) for p in cfg.people)
+    # Away only when every configured person is known and none is home: an
+    # unknown tracker must not trigger "nobody home" alerts.
+    away = presence_known and not home
     alarm = _value(snapshot, cfg.alarm)
     armed = bool(alarm) and alarm.startswith("armed")
     return HouseContext(
@@ -432,35 +442,50 @@ def build_context(snapshot: Snapshot, cfg: HouseConfig, now: datetime, tz: tzinf
         late=_in_window(local.time(), cfg.late_start, cfg.late_end),
         morning=_in_window(local.time(), cfg.morning_start, cfg.morning_end),
         awake=_value(snapshot, cfg.awake) == "on",
+        now_hour=local.hour,
+        presence_known=presence_known,
     )
 
 
 # --------------------------------------------------------------------------- doors
 
-_LOCKED = {"locked", "locking"}
 _UNLOCKED = {"unlocked", "unlocking", "open", "opening"}
 
 
-def evaluate_doors(snapshot: Snapshot, cfg: HouseConfig) -> tuple[DoorStatus, ...]:
-    """Merge each door's lock sources and contact sensors."""
+def evaluate_doors(snapshot: Snapshot, cfg: HouseConfig, now: datetime | None = None) -> tuple[DoorStatus, ...]:
+    """Merge each door's lock sources and contact sensors.
+
+    ``locking`` counts as locked only for ``cfg.lock_motion_grace``; a lock stuck
+    in ``locking`` longer than that is reported as ``pending`` (not secure).
+    """
     out = []
     for door in cfg.doors:
         sources = tuple((label, eid, _value(snapshot, eid) or "unavailable") for eid, label in door.locks)
         known = [(eid, state) for _, eid, state in sources if not is_bad(state)]
         jammed = [eid for eid, state in known if state == "jammed"]
         unlocked = [eid for eid, state in known if state in _UNLOCKED]
-        locked = [eid for eid, state in known if state in _LOCKED]
+        stuck = [
+            eid
+            for eid, state in known
+            if state == "locking"
+            and now is not None
+            and (_since(snapshot, eid) is None or now - _since(snapshot, eid) > cfg.lock_motion_grace)  # type: ignore[operator]
+        ]
+        locked = [eid for eid, state in known if state == "locked" or (state == "locking" and eid not in stuck)]
         if jammed:
             lock, culprits = "jammed", jammed
         elif unlocked:
             lock, culprits = "unlocked", unlocked
+        elif stuck:
+            lock, culprits = "pending", stuck
         elif locked:
             lock, culprits = "locked", locked
         else:
             lock, culprits = "unknown", []
         disagree = bool(locked) and bool(unlocked)
         since_values = [_since(snapshot, eid) for eid in culprits]
-        since = max((s for s in since_values if s), default=None)
+        # The oldest culprit: a second source changing later must not reset the age.
+        since = min((s for s in since_values if s), default=None)
         contact_states = [_value(snapshot, c) for c in door.contacts]
         known_contacts = [s for s in contact_states if not is_bad(s)]
         is_open: bool | None = any(s == "on" for s in known_contacts) if known_contacts else None
@@ -472,8 +497,12 @@ def evaluate_doors(snapshot: Snapshot, cfg: HouseConfig) -> tuple[DoorStatus, ..
 
 
 def _who(ctx: HouseContext, cfg: HouseConfig) -> str:
+    if not cfg.people:
+        return "presence not set"
     if ctx.away:
         return "nobody home"
+    if not ctx.people_home and not ctx.presence_known:
+        return "presence unknown"
     if len(ctx.people_home) == len(cfg.people):
         return "everyone home"
     names = [p.name for p in cfg.people if p.entity_id in ctx.people_home]
@@ -485,10 +514,23 @@ def evaluate_security(snapshot: Snapshot, ctx: HouseContext, cfg: HouseConfig) -
     items: list[Item] = []
     raised = ctx.night or ctx.away
 
-    safety_clear = True
+    safety_clear: bool | None = True
     for sensor in cfg.safety:
         value = _value(snapshot, sensor.entity_id)
-        if value == "on":
+        if is_bad(value):
+            if safety_clear is True:
+                safety_clear = None
+            items.append(
+                Item(
+                    key=f"safety_unknown:{sensor.entity_id}",
+                    severity=Severity.WARN,
+                    icon="mdi:smoke-detector-variant-alert",
+                    title=f"{sensor.name}: sensor offline",
+                    detail="Not reporting, so it is not known to be clear",
+                    since=_since(snapshot, sensor.entity_id),
+                )
+            )
+        elif value == "on":
             safety_clear = False
             items.append(
                 Item(
@@ -530,7 +572,24 @@ def evaluate_security(snapshot: Snapshot, ctx: HouseContext, cfg: HouseConfig) -
             )
         elif value == "closed":
             garages_closed += 1
-        elif is_bad(value):
+        elif not is_bad(value):
+            # closing (beyond the normal travel time) or any other non-closed state
+            age = _age(ctx, since)
+            if value == "closing" and age < cfg.garage_motion_grace:
+                continue
+            items.append(
+                Item(
+                    key=f"garage_stuck:{garage.entity_id}",
+                    severity=Severity.ALERT if raised or age >= cfg.garage_alert_after else Severity.WARN,
+                    icon="mdi:garage-alert-variant",
+                    title=f"{garage.name} not closed",
+                    detail=f"stuck {value}",
+                    since=since,
+                    action=Action("Close", "cover", "close_cover", (garage.entity_id,)),
+                    sleep_handles=True,
+                )
+            )
+        else:
             items.append(
                 Item(
                     key=f"garage_unknown:{garage.entity_id}",
@@ -542,25 +601,36 @@ def evaluate_security(snapshot: Snapshot, ctx: HouseContext, cfg: HouseConfig) -
                 )
             )
 
-    doors = evaluate_doors(snapshot, cfg)
+    doors = evaluate_doors(snapshot, cfg, ctx.now)
     doors_locked = 0
     open_count = 0
     for door, dcfg in zip(doors, cfg.doors, strict=True):
-        lock_ids = tuple(eid for eid, _ in dcfg.locks)
+        # Command one lock source (the first available, local sources are listed
+        # first) rather than every integration fronting the same physical lock.
+        available = [eid for eid, _ in dcfg.locks if not is_bad(_value(snapshot, eid))]
+        lock_target = (available[0],) if available else tuple(eid for eid, _ in dcfg.locks[:1])
         if door.lock == "locked":
             doors_locked += 1
-        elif door.lock in ("unlocked", "jammed"):
+        elif door.lock in ("unlocked", "jammed", "pending"):
             jammed = door.lock == "jammed"
-            detail = "lock sources disagree" if door.disagree else ""
+            pending = door.lock == "pending"
+            detail = "lock sources disagree" if door.disagree else ("stuck locking" if pending else "")
+            title = (
+                f"{door.name} lock jammed"
+                if jammed
+                else f"{door.name} lock not confirmed"
+                if pending
+                else f"{door.name} unlocked"
+            )
             items.append(
                 Item(
                     key=f"door_unlocked:{door.key}",
                     severity=Severity.ALERT if raised or ctx.armed or jammed else Severity.WARN,
-                    icon="mdi:lock-alert" if jammed else "mdi:lock-open-variant",
-                    title=f"{door.name} lock jammed" if jammed else f"{door.name} unlocked",
+                    icon="mdi:lock-alert" if jammed or pending else "mdi:lock-open-variant",
+                    title=title,
                     detail=detail,
                     since=door.since,
-                    action=Action("Lock", "lock", "lock", lock_ids),
+                    action=Action("Lock", "lock", "lock", lock_target),
                     sleep_handles=not jammed,
                 )
             )
@@ -576,17 +646,28 @@ def evaluate_security(snapshot: Snapshot, ctx: HouseContext, cfg: HouseConfig) -
             )
         if door.open:
             open_count += 1
-            contact_since = max(
+            contact_since = min(
                 (s for s in (_since(snapshot, c) for c in dcfg.contacts if _value(snapshot, c) == "on") if s),
                 default=None,
             )
+            long_open = _age(ctx, contact_since) >= cfg.opening_alert_after
             items.append(
                 Item(
                     key=f"door_open:{door.key}",
-                    severity=Severity.ALERT if raised else Severity.WARN,
+                    severity=Severity.ALERT if raised or long_open else Severity.WARN,
                     icon="mdi:door-open",
                     title=f"{door.name} is open",
                     since=contact_since,
+                )
+            )
+        elif dcfg.contacts and door.open is None:
+            items.append(
+                Item(
+                    key=f"door_contact_unknown:{door.key}",
+                    severity=Severity.WARN,
+                    icon="mdi:help-circle-outline",
+                    title=f"{door.name}: door sensor offline",
+                    detail="Shown as unknown, not closed",
                 )
             )
 

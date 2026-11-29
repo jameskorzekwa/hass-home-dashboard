@@ -14,7 +14,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 
-from .const import CONF_PEOPLE, ENGINE_KEY, HOUSE
+from .const import CONF_PEOPLE, ENGINE_KEY, HOUSE, SIGNAL_UPDATED
 from .engine import HouseEngine
 from .rules import HouseConfig, NamedEntity
 
@@ -27,7 +27,10 @@ type HomeDashboardConfigEntry = ConfigEntry[HouseEngine]
 
 def house_for_entry(hass: HomeAssistant, entry: ConfigEntry) -> HouseConfig:
     """The house map with the household members chosen for this entry."""
-    people_ids = list(entry.options.get(CONF_PEOPLE) or hass.states.async_entity_ids("person"))
+    if CONF_PEOPLE in entry.options:
+        people_ids = list(entry.options[CONF_PEOPLE])
+    else:  # entries created before people were configurable
+        people_ids = sorted(hass.states.async_entity_ids("person"))
     people = []
     for entity_id in people_ids:
         state = hass.states.get(entity_id)
@@ -39,8 +42,9 @@ def house_for_entry(hass: HomeAssistant, entry: ConfigEntry) -> HouseConfig:
 
 async def async_setup_entry(hass: HomeAssistant, entry: HomeDashboardConfigEntry) -> bool:
     """Set up the Home dashboard from a config entry."""
-    engine = HouseEngine(hass, house_for_entry(hass, entry))
+    engine = HouseEngine(hass, house_for_entry(hass, entry), f"{SIGNAL_UPDATED}_{entry.entry_id}")
     await engine.async_start()
+    entry.async_on_unload(engine.async_stop)
     entry.runtime_data = engine
     hass.data[ENGINE_KEY] = engine
     entry.async_on_unload(entry.add_update_listener(_async_options_updated))
@@ -56,6 +60,5 @@ async def async_unload_entry(hass: HomeAssistant, entry: HomeDashboardConfigEntr
     """Unload a config entry."""
     unloaded = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if unloaded:
-        await entry.runtime_data.async_stop()
         hass.data.pop(ENGINE_KEY, None)
     return unloaded

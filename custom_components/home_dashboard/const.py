@@ -11,7 +11,7 @@ from .rules import DoorConfig, HouseConfig, NamedEntity
 DOMAIN = "home_dashboard"
 NAME = "Home Dashboard"
 
-SIGNAL_UPDATED = f"{DOMAIN}_updated"
+SIGNAL_UPDATED = f"{DOMAIN}_updated"  # suffixed with the config entry id
 ENGINE_KEY = f"{DOMAIN}_engine"
 
 # Recompute at least this often so age-based severities (garage open 15 min,
@@ -106,6 +106,6 @@ HOUSE = HouseConfig(
     movie_mode="input_boolean.movie_mode",
     shade_wrapper_prefix="cover.shade_",
     bed_priming="binary_sensor.main_bedroom_eight_sleep_hub_need_priming",
-    critical_battery_pattern=r"lock|door|keypad|smoke|co_alarm",
+    critical_battery_pattern=r"[._](lock|door|keypad|smoke|co_alarm)",
     critical_battery_exclude=r"rav4|vacuum",
 )
