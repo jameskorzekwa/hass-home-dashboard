@@ -46,6 +46,9 @@ resolves it). The list attributes are excluded from the recorder.
   jammed locks, finished laundry) and "Sleep will take care of" (open garages,
   unlocked doors, lights on).
 - The dog door is informational only.
+- Known limitation: ages come from each entity's `last_changed`, which Home
+  Assistant resets on restart, so "open for 15 minutes" restarts its count after
+  an HA restart.
 
 The house map (which entities are doors, garages, openings and so on) lives in
 `custom_components/home_dashboard/const.py`.
