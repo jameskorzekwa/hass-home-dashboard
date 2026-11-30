@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  ageText, greeting, localParts, rangePct, routineOrder, esc, num, isBad, WEATHER_ICON, forecastDay, weekdayOf,
+  ageText, greeting, localParts, rangePct, routineOrder, esc, num, isBad, WEATHER_ICON, forecastDay, weekdayOf, safeDate, dateOnly,
 } from "../../custom_components/home_dashboard/frontend/home-dashboard-panel.js";
 
 test("ageText formats relative ages", () => {
@@ -53,4 +53,15 @@ test("forecast days: UTC-midnight dates are calendar dates, others use the HA zo
   assert.equal(forecastDay("2026-11-29T07:00:00+00:00", "America/Denver"), "2026-11-29");
   assert.equal(forecastDay("2026-11-29T23:00:00+00:00", "Europe/Berlin"), "2026-11-30");
   assert.equal(weekdayOf("2026-11-30"), "Mon");
+});
+
+test("invalid dates never throw", () => {
+  assert.equal(safeDate("unavailable"), null);
+  assert.equal(safeDate("not a date"), null);
+  assert.equal(safeDate(undefined), null);
+  assert.ok(safeDate("2026-11-30T00:00:00+00:00") instanceof Date);
+  assert.equal(ageText("garbage"), "");
+  assert.equal(dateOnly("2026-12-05 08:00:00"), "2026-12-05");
+  assert.equal(dateOnly("2026-12-05"), "2026-12-05");
+  assert.equal(dateOnly("unknown"), null);
 });

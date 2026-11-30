@@ -19,9 +19,23 @@
 const BAD = new Set(["unavailable", "unknown", "", "none", undefined, null]);
 export const isBad = (v) => BAD.has(v);
 
+/** A Date, or null for missing/invalid input (never throws). */
+export function safeDate(value) {
+  if (value === undefined || value === null || value === "" || isBad(value)) return null;
+  const d = value instanceof Date ? value : new Date(value);
+  return Number.isNaN(d.getTime()) ? null : d;
+}
+
+/** YYYY-MM-DD from an input_datetime-style state ("2026-12-03" or "2026-12-03 08:00:00"). */
+export function dateOnly(value) {
+  const m = /^(\d{4}-\d{2}-\d{2})/.exec(String(value ?? ""));
+  return m ? m[1] : null;
+}
+
 export function ageText(iso, now = new Date()) {
-  if (!iso) return "";
-  const m = Math.max(0, Math.round((now - new Date(iso)) / 60000));
+  const d = safeDate(iso);
+  if (!d) return "";
+  const m = Math.max(0, Math.round((now - d) / 60000));
   if (m < 1) return "just now";
   if (m < 60) return `${m} min`;
   const h = Math.floor(m / 60);
@@ -121,7 +135,16 @@ ha-icon { --mdc-icon-size:20px; display:inline-flex; }
 .app { container-type:inline-size; height:100%; display:flex; position:relative; overflow:hidden; }
 .rail { display:none; }
 .main { flex:1; min-width:0; height:100%; overflow-y:auto; -webkit-overflow-scrolling:touch; }
-.view { padding:14px 16px 104px; display:flex; flex-direction:column; gap:14px; max-width:1500px; }
+.app { padding-left:env(safe-area-inset-left,0px); padding-right:env(safe-area-inset-right,0px); }
+.view { padding:calc(14px + env(safe-area-inset-top,0px)) 16px 104px; display:flex; flex-direction:column; gap:14px; max-width:1500px; }
+.routines { display:flex; gap:8px; overflow-x:auto; scrollbar-width:none; margin:0 -16px; padding:2px 16px; }
+.routine { flex:0 0 auto; width:104px; min-height:88px; border-radius:16px; border:1px solid var(--line); background:var(--surface); padding:11px; display:flex; flex-direction:column; align-items:flex-start; gap:7px; cursor:pointer; text-align:left; box-shadow:var(--shadow); }
+.routine ha-icon { --mdc-icon-size:23px; color:var(--accent); }
+.routine b { font-size:13.5px; line-height:1.15; }
+.routine span { font-size:11px; color:var(--muted); line-height:1.2; }
+.routine.on { background:var(--accent-soft); border-color:color-mix(in oklab,var(--accent) 45%,var(--line)); }
+.routine[disabled] { opacity:.55; }
+.chips { display:flex; flex-wrap:wrap; gap:6px; }
 .tabs { position:absolute; left:0; right:0; bottom:0; padding:8px 8px calc(10px + env(safe-area-inset-bottom,0px)); display:flex; justify-content:space-around;
   background:color-mix(in oklab,var(--surface) 94%,transparent); backdrop-filter:blur(10px); -webkit-backdrop-filter:blur(10px); border-top:1px solid var(--line); z-index:20; }
 .tab { flex:1; display:flex; flex-direction:column; align-items:center; gap:3px; background:none; border:0; color:var(--muted); font-size:10.5px; font-weight:600; cursor:pointer; position:relative; padding:2px 0; }
@@ -258,16 +281,18 @@ ha-icon { --mdc-icon-size:20px; display:inline-flex; }
 .toast.show { opacity:1; transform:translateX(-50%); }
 
 @container (min-width: 760px) {
-  .view { padding:22px 24px 40px; }
-  .tabs { display:none; }
+  .view { padding:calc(22px + env(safe-area-inset-top,0px)) 24px 104px; }
+  .routines { margin:0; padding:2px; }
   .sheet { left:50%; right:auto; bottom:auto; top:50%; width:440px; border-radius:22px; transform:translate(-50%,-46%) scale(.98); opacity:0; pointer-events:none; transition:all .2s; }
   .sheet.show { transform:translate(-50%,-50%); opacity:1; pointer-events:auto; }
   .sheet .grab { display:none; }
-  .toast { bottom:24px; }
-  .hdr .menu { display:none; }
   .hdr h1 { font-size:25px; }
 }
 @container (min-width: 1100px) {
+  .view { padding-bottom:40px; }
+  .tabs, .compact-only { display:none; }
+  .toast { bottom:24px; }
+  .root:not(.narrow) .hdr .menu { display:none; }
   .rail { display:flex; flex-direction:column; gap:14px; width:236px; flex-shrink:0; background:var(--rail); border-right:1px solid var(--line); padding:22px 16px; overflow-y:auto; }
   .rail .brand { font-size:21px; font-weight:700; letter-spacing:-.2px; }
   .rail .clock { font-size:12px; color:var(--muted); margin-top:2px; font-weight:600; }
@@ -331,7 +356,10 @@ export class HomeDashboardPanel extends Base {
     this._cfg = (panel && panel.config) || {};
     this._maybeRender(true);
   }
-  set narrow(_v) {}
+  set narrow(v) {
+    this._narrow = !!v;
+    if (this._root) this._root.classList.toggle("narrow", this._narrow);
+  }
   set route(_v) {}
   set hass(hass) {
     const first = !this._hass;
@@ -345,9 +373,12 @@ export class HomeDashboardPanel extends Base {
     if (!this._built) this._build();
     this._timer = setInterval(() => this._maybeRender(true), 30000);
     if (this._hass && !this._unsubs.length) this._subscribeForecast();
+    // HA sets panel/hass before attaching the element: render now, not on the next update.
+    this._maybeRender(true);
   }
   disconnectedCallback() {
     clearInterval(this._timer);
+    clearTimeout(this._forecastRetry);
     this._unsubs.forEach((p) => Promise.resolve(p).then((u) => typeof u === "function" && u()).catch(() => {}));
     this._unsubs = [];
   }
@@ -376,12 +407,20 @@ export class HomeDashboardPanel extends Base {
   _subscribeForecast() {
     const entity = (this._cfg && this._cfg.weather && this._cfg.weather.forecast) || null;
     if (!entity || !this._hass || !this._hass.connection || this._unsubs.length) return;
+    this._forecastError = false;
     for (const type of ["daily", "hourly"]) {
       const p = this._hass.connection.subscribeMessage(
         (msg) => { this._forecast[type] = msg.forecast || []; this._maybeRender(true); },
         { type: "weather/subscribe_forecast", entity_id: entity, forecast_type: type },
       );
-      p.catch(() => {});
+      p.catch(() => {
+        // e.g. the weather entity is not loaded yet: show it and retry in a minute
+        this._forecastError = true;
+        this._unsubs = [];
+        this._maybeRender(true);
+        clearTimeout(this._forecastRetry);
+        this._forecastRetry = setTimeout(() => this.isConnected && this._subscribeForecast(), 60000);
+      });
       this._unsubs.push(p);
     }
   }
@@ -403,7 +442,11 @@ export class HomeDashboardPanel extends Base {
     return this._a(this._e("context"), "night") === true;
   }
 
-  _tz() { return (this._hass.config && this._hass.config.time_zone) || Intl.DateTimeFormat().resolvedOptions().timeZone; }
+  _tz() {
+    const browser = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    if (this._hass.locale && this._hass.locale.time_zone === "local") return browser;
+    return (this._hass.config && this._hass.config.time_zone) || browser;
+  }
   _fmt(d, opts) { return new Intl.DateTimeFormat("en-US", { timeZone: this._tz(), ...opts }).format(d); }
   _time(d) { return this._fmt(d, { hour: "numeric", minute: "2-digit" }); }
 
@@ -414,6 +457,7 @@ export class HomeDashboardPanel extends Base {
       <aside class="rail"></aside><main class="main"><div class="view"></div></main><nav class="tabs"></nav>
       <div class="backdrop"></div><div class="sheet"></div><div class="toast"></div></div></div>`;
     this._root = this.shadowRoot.querySelector(".root");
+    this._root.classList.toggle("narrow", !!this._narrow);
     this._rail = this.shadowRoot.querySelector(".rail");
     this._viewEl = this.shadowRoot.querySelector(".view");
     this._tabs = this.shadowRoot.querySelector(".tabs");
@@ -421,6 +465,25 @@ export class HomeDashboardPanel extends Base {
   }
 
   _render() {
+    const strip = this._viewEl.querySelector(".strip");
+    const stripScroll = strip ? strip.scrollLeft : 0;
+    const routinesEl = this._viewEl.querySelector(".routines");
+    const routinesScroll = routinesEl ? routinesEl.scrollLeft : 0;
+    try {
+      this._renderInner();
+    } catch (err) {
+      // Never leave the panel blank or throw into Home Assistant's update loop.
+      console.error("home-dashboard-panel render failed", err);
+      this._viewEl.innerHTML = `<div class="card"><h2>${I("mdi:alert-circle-outline")} Home dashboard</h2><div class="note">Something in the data could not be shown (${esc(err && err.message)}). The rest of Home Assistant is unaffected.</div></div>`;
+      return;
+    }
+    const s2 = this._viewEl.querySelector(".strip");
+    if (s2) s2.scrollLeft = stripScroll;
+    const r2 = this._viewEl.querySelector(".routines");
+    if (r2) r2.scrollLeft = routinesScroll;
+  }
+
+  _renderInner() {
     const ctxId = this._e("context");
     const mode = this._v(ctxId) || "day";
     const now = new Date();
@@ -436,7 +499,7 @@ export class HomeDashboardPanel extends Base {
       <div class="who">${this._people(false)}</div>
       <div class="nav">${this._navItems().map((n) => `<button class="${n.key === "home" ? "on" : ""}" data-nav="${n.key}">${I(n.icon)}${esc(n.name)}${
         n.key === "home" && att.length ? `<span class="badge">${att.length}</span>` : n.key === "security" && secIssues.length ? `<span class="badge ${level === "warn" || level === "info" ? "" : "crit"}">${secIssues.length}</span>` : n.path ? `<span class="ext">↗</span>` : ""}</button>`).join("")}</div>
-      <div class="sect">ROUTINES</div><div class="rlist">${this._routines(mode).slice(0, 6).map((r) => `<button class="${r.on ? "on" : ""}" data-routine="${r.key}">${I(r.icon)}${esc(r.name)}</button>`).join("")}</div>
+      <div class="sect">ROUTINES</div><div class="rlist">${this._routines(mode).slice(0, 6).map((r) => `<button class="${r.on ? "on" : ""}" data-routine="${r.key}" ${this._pending.has(`routine:${r.key}`) ? "disabled" : ""}>${I(r.icon)}${esc(r.name)}</button>`).join("")}</div>
       <div style="flex:1"></div><div class="sect">DASHBOARDS</div>
       <div class="links">${(this._cfg.links || []).map((l) => `<button data-path="${esc(l.path)}">${esc(l.title)}</button>`).join("")}</div>`;
 
@@ -447,8 +510,10 @@ export class HomeDashboardPanel extends Base {
     const hdr = `<div class="hdr"><button class="menu" data-menu title="Menu">${I("mdi:menu")}</button><div class="grow"><h1>${greeting(lp.hour)}</h1><div class="sub">${esc(dateLine)}</div></div>
       <div class="people">${this._people(true)}</div></div>`;
 
-    this._viewEl.innerHTML = `${hdr}${this._critical(secIssues)}${this._context(mode, secIssues, att)}
-      <div class="home-grid"><div class="col">${this._security(sec)}${this._attention(att)}</div><div class="col">${this._climate()}</div><div class="col">${this._weather(now)}</div></div>`;
+    const compactRoutines = `<div class="compact-only"><div class="kicker">${I("mdi:play-circle-outline")} Routines</div><div class="routines" style="margin-top:8px">${this._routines(mode).map((r) => `<button class="routine ${r.on ? "on" : ""}" data-routine="${r.key}" ${this._pending.has(`routine:${r.key}`) ? "disabled" : ""}>${I(r.icon)}<b>${esc(r.name)}</b><span>${esc(r.desc)}</span></button>`).join("")}</div></div>`;
+    const compactLinks = `<div class="compact-only"><div class="kicker">${I("mdi:view-dashboard-outline")} Dashboards</div><div class="chips" style="margin-top:8px">${(this._cfg.links || []).map((l) => `<button class="pill" data-path="${esc(l.path)}">${esc(l.title)}</button>`).join("")}</div></div>`;
+    this._viewEl.innerHTML = `${hdr}${this._critical(secIssues)}${this._context(mode, secIssues, att)}${compactRoutines}
+      <div class="home-grid"><div class="col">${this._security(sec)}${this._attention(att)}</div><div class="col">${this._climate()}</div><div class="col">${this._weather(now)}</div></div>${compactLinks}`;
   }
 
   _navItems() {
@@ -503,7 +568,7 @@ export class HomeDashboardPanel extends Base {
     const icon = level === "ok" ? "mdi:shield-check" : level === "warn" || level === "info" ? "mdi:shield-alert-outline" : "mdi:shield-alert";
     const st = a.stats || {};
     const alarm = (st.alarm || {}).state;
-    const doors = st.doors || {}, gar = st.garages || {}, op = st.openings || {};
+    const doors = { locked: 0, total: 0, ...(st.doors || {}) }, gar = { closed: 0, total: 0, ...(st.garages || {}) }, op = { open: 0, total: 0, ...(st.openings || {}) };
     const tiles = [
       { icon: alarm && alarm.startsWith("armed") ? "mdi:shield-home" : "mdi:shield-off-outline", b: (st.alarm || {}).label || "—", s: "Alarm", cls: "", more: (this._cfg.security || {}).alarm },
       { icon: doors.locked === doors.total ? "mdi:lock" : "mdi:lock-open-variant", b: doors.locked === doors.total ? `${doors.locked} locked` : `${(doors.total || 0) - (doors.locked || 0)} not locked`, s: "Doors", cls: doors.locked === doors.total ? "" : "bad" },
@@ -582,11 +647,12 @@ export class HomeDashboardPanel extends Base {
     const tz = this._tz();
     const today = localParts(now, tz).ymd;
     const daily = this._forecast.daily || [];
-    const hourly = this._forecast.hourly || [];
+    let hourly = this._forecast.hourly || [];
     // Days from today on; providers may already have dropped "today" (UTC dates).
-    const days = daily.filter((d) => forecastDay(d.datetime, tz) >= today).slice(0, 5);
+    const days = daily.filter((d) => safeDate(d.datetime) && forecastDay(d.datetime, tz) >= today).slice(0, 5);
     let td = days.length && forecastDay(days[0].datetime, tz) === today ? days[0] : null;
-    let hi = hourly.findIndex((h) => new Date(h.datetime) > new Date(now.getTime() - 3600000));
+    hourly = hourly.filter((h) => safeDate(h.datetime));
+    let hi = hourly.findIndex((h) => safeDate(h.datetime) > new Date(now.getTime() - 3600000));
     if (hi < 0) hi = 0;
     const hours = hourly.slice(hi, hi + 8);
     if (!td) {
@@ -601,7 +667,7 @@ export class HomeDashboardPanel extends Base {
     const lo = Math.min(...lows), hiT = Math.max(...highs);
     const depth = num(this._v(w.snow_depth));
     const snowToday = td && /snow/.test(td.condition || "");
-    const rise = this._v(w.sunrise), set = this._v(w.sunset);
+    const rise = safeDate(this._v(w.sunrise)), set = safeDate(this._v(w.sunset));
     const r0 = (v) => (v == null ? "—" : Math.round(v));
     const metric = (label, id, unit, digits = 0) => { const v = num(this._v(id)); return `<div>${label}<b>${v == null ? "—" : v.toFixed(digits)}${unit}</b></div>`; };
     return `<div class="card"><h2>${I("mdi:weather-partly-cloudy")} Weather <span class="grow"></span>${w.full_path ? `<button class="link" data-path="${esc(w.full_path)}">Full forecast ›</button>` : ""}</h2>
@@ -611,8 +677,8 @@ export class HomeDashboardPanel extends Base {
       ${snowToday || (depth != null && depth > 0) ? `<div class="row" style="margin-top:10px;gap:6px;flex-wrap:wrap"><span class="pill accent">${I("mdi:snowflake")} Snow ${snowToday ? "expected today" : "on the ground"}</span>${depth == null ? "" : `<span class="pill" data-more="${esc(w.snow_depth)}">${I("mdi:ruler")} Snow depth ${depth}"</span>`}</div>` : ""}
       <div class="wx-metrics">${metric("Wind", w.wind, " mph")}${metric("Gust today", w.gust_max, " mph")}${metric("Humidity", w.humidity, "%")}${metric("Rain today", w.rain_today, '"', 2)}</div>
       ${hours.length ? `<div class="strip">${hours.map((h, i) => `<div class="${i === 0 ? "now" : ""}">${i === 0 ? "Now" : this._fmt(new Date(h.datetime), { hour: "numeric" }).replace(" ", "").toLowerCase()}${I(WEATHER_ICON[h.condition] || "mdi:weather-cloudy")}<b>${r0(num(h.temperature))}°</b></div>`).join("")}</div>` : ""}
-      ${days.length ? `<div class="days">${days.map((d, i) => { const pc = (v) => ((v - lo) / (hiT - lo || 1)) * 100; return `<div class="day"><span>${forecastDay(d.datetime, tz) === today ? "Today" : weekdayOf(forecastDay(d.datetime, tz))}</span>${I(WEATHER_ICON[d.condition] || "mdi:weather-cloudy")}<div class="tbar"><i style="left:${pc(num(d.templow))}%;right:${100 - pc(num(d.temperature))}%"></i></div><span class="hl"><span class="muted">${r0(num(d.templow))}°</span> ${r0(num(d.temperature))}°</span></div>`; }).join("")}</div>` : `<div class="note">Loading forecast…</div>`}
-      <div class="wx-foot">${isBad(rise) ? "" : `<span>${I("mdi:weather-sunset-up")} ${this._time(new Date(rise))}</span>`}${isBad(set) ? "" : `<span>${I("mdi:weather-sunset-down")} ${this._time(new Date(set))}</span>`}<span>${I("mdi:access-point")} ${esc(w.source_label || "")}</span></div></div>`;
+      ${days.length ? `<div class="days">${days.map((d, i) => { const pc = (v) => ((v - lo) / (hiT - lo || 1)) * 100; return `<div class="day"><span>${forecastDay(d.datetime, tz) === today ? "Today" : weekdayOf(forecastDay(d.datetime, tz))}</span>${I(WEATHER_ICON[d.condition] || "mdi:weather-cloudy")}<div class="tbar"><i style="left:${pc(num(d.templow))}%;right:${100 - pc(num(d.temperature))}%"></i></div><span class="hl"><span class="muted">${r0(num(d.templow))}°</span> ${r0(num(d.temperature))}°</span></div>`; }).join("")}</div>` : `<div class="note">${this._forecastError ? "Forecast unavailable · retrying" : "Loading forecast…"}</div>`}
+      <div class="wx-foot">${rise ? `<span>${I("mdi:weather-sunset-up")} ${this._time(rise)}</span>` : ""}${set ? `<span>${I("mdi:weather-sunset-down")} ${this._time(set)}</span>` : ""}<span>${I("mdi:access-point")} ${esc(w.source_label || "")}</span></div></div>`;
   }
 
   _context(mode, secIssues, att) {
@@ -623,9 +689,9 @@ export class HomeDashboardPanel extends Base {
     if (mode === "away") {
       const cl = this._cfg.climate || {};
       const away = this._v(cl.away_schedule) === "on";
-      const ret = this._v(cl.return_date);
+      const ret = dateOnly(this._v(cl.return_date));
       const today = localParts(new Date(), this._tz()).ymd;
-      const back = !isBad(ret) && ret >= today ? ` · back ${this._fmt(new Date(`${ret}T12:00:00`), { weekday: "short", month: "short", day: "numeric" })}` : "";
+      const back = ret && ret >= today ? ` · back ${weekdayOf(ret)}, ${this._fmt(safeDate(`${ret}T12:00:00Z`), { month: "short", day: "numeric", timeZone: "UTC" })}` : "";
       const secA = (this._s(this._e("security")) || { attributes: {} }).attributes;
       return `<div class="card next"><h2>${I("mdi:airplane")} Away mode</h2><div class="big">${secIssues.length ? esc(secA.title) : "House is closed up"}</div>
         <div class="sub">${esc(((secA.stats || {}).alarm || {}).label || "")} · HVAC on the ${away ? "away" : "home"} schedule${esc(back)}</div>
@@ -665,9 +731,17 @@ export class HomeDashboardPanel extends Base {
     if (t.dataset.path) return this._navigate(t.dataset.path);
     if (t.dataset.more) return this._moreInfo(t.dataset.more);
     if (t.dataset.routine) {
-      const r = ROUTINES[t.dataset.routine];
-      if (!r) return;
-      const run = () => this._call(r.call[0], r.call[1], r.call[2], `${r.name} started`);
+      const key = t.dataset.routine;
+      const r = ROUTINES[key];
+      if (!r || this._pending.has(`routine:${key}`)) return;
+      const run = () => {
+        const pk = `routine:${key}`;
+        this._pending.set(pk, true);
+        this._maybeRender(true);
+        const done = () => { this._pending.delete(pk); this._maybeRender(true); };
+        const timer = setTimeout(done, 5000);
+        this._call(r.call[0], r.call[1], r.call[2], r.toggle ? `${r.name} toggled` : `${r.name} started`, () => { clearTimeout(timer); done(); });
+      };
       return r.confirm ? this._confirm(r.name, r.confirm, run) : run();
     }
     if (t.dataset.act) {
@@ -676,22 +750,26 @@ export class HomeDashboardPanel extends Base {
       if (!item || !item.action) return;
       const a = item.action;
       const run = () => {
+        if (this._pending.has(item.key)) return;
         this._pending.set(item.key, true);
         this._maybeRender(true);
-        setTimeout(() => { this._pending.delete(item.key); this._maybeRender(true); }, 15000);
+        const done = () => { this._pending.delete(item.key); this._maybeRender(true); };
+        const timer = setTimeout(done, 15000);
         const data = { ...(a.data || {}) };
         if (a.target && a.target.length) data.entity_id = a.target.length === 1 ? a.target[0] : a.target;
-        this._call(a.domain, a.service, data, `${a.label}: ${item.title}`);
+        this._call(a.domain, a.service, data, `${a.label} sent`, () => { clearTimeout(timer); done(); });
       };
       return a.confirm ? this._confirm(a.label, item.title, run) : run();
     }
   }
 
-  async _call(domain, service, data, okMsg) {
+  async _call(domain, service, data, okMsg, onError) {
     try {
-      await this._hass.callService(domain, service, data);
+      // notifyOnError=false: this panel shows its own message (no duplicate HA toast)
+      await this._hass.callService(domain, service, data, undefined, false);
       this._toast(okMsg);
     } catch (err) {
+      if (onError) onError(err);
       this._toast(`Failed: ${(err && err.message) || err}`);
     }
   }

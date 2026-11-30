@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import inspect
 import logging
 import os
 from typing import Any
@@ -63,6 +64,11 @@ async def async_register(hass: HomeAssistant, entry_id: str, house: HouseConfig)
 
         version = str(int(os.path.getmtime(os.path.join(FRONTEND_DIR, PANEL_JS))))
         frontend.async_remove_panel(hass, PANEL_URL_PATH, warn_if_unknown=False)
+        kwargs: dict[str, Any] = {}
+        # The panel pads its own safe areas (its tab bar sits on the home indicator);
+        # only pass the option on Home Assistant versions that have it.
+        if "handle_safe_area" in inspect.signature(async_register_panel).parameters:
+            kwargs["handle_safe_area"] = True
         await async_register_panel(
             hass,
             frontend_url_path=PANEL_URL_PATH,
@@ -72,6 +78,7 @@ async def async_register(hass: HomeAssistant, entry_id: str, house: HouseConfig)
             module_url=f"{STATIC_URL}/{PANEL_JS}?v={version}",
             config=build_panel_config(hass, entry_id, house),
             require_admin=False,
+            **kwargs,
         )
     except Exception:  # noqa: BLE001 - the panel must never break the rules engine
         _LOGGER.exception("Failed to register the Home panel")

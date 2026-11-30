@@ -33,7 +33,7 @@ async def test_setup_registers_static_files_and_panel(hass: HomeAssistant) -> No
     hass.http = MagicMock()
     hass.http.async_register_static_paths = AsyncMock()
     with (
-        patch("homeassistant.components.panel_custom.async_register_panel", new=AsyncMock()) as reg,
+        patch("homeassistant.components.panel_custom.async_register_panel", autospec=True) as reg,
         patch("homeassistant.components.frontend.async_remove_panel") as remove,
     ):
         entry = await _setup(hass)
@@ -46,6 +46,7 @@ async def test_setup_registers_static_files_and_panel(hass: HomeAssistant) -> No
     remove.assert_called()  # stale registration from a reload is cleared first
 
     kwargs = reg.await_args.kwargs
+    assert kwargs["handle_safe_area"] is True  # supported by this Home Assistant version
     assert kwargs["frontend_url_path"] == PANEL_URL_PATH
     assert kwargs["webcomponent_name"] == PANEL_WEBCOMPONENT
     assert kwargs["sidebar_title"] == "Home"
@@ -86,3 +87,48 @@ async def test_panel_config_tracks_renamed_entities(hass: HomeAssistant) -> None
     reg = er.async_get(hass)
     reg.async_update_entity("sensor.home_dashboard_security", new_entity_id="sensor.house_security")
     assert panel.resolve_entities(hass, entry.entry_id)["security"] == "sensor.house_security"
+
+
+async def test_reload_registers_static_once_and_replaces_panel(hass: HomeAssistant) -> None:
+    hass.http = MagicMock()
+    hass.http.async_register_static_paths = AsyncMock()
+    with (
+        patch("homeassistant.components.panel_custom.async_register_panel", new=AsyncMock()) as reg,
+        patch("homeassistant.components.frontend.async_remove_panel") as remove,
+    ):
+        entry = await _setup(hass)
+        assert await hass.config_entries.async_reload(entry.entry_id)
+        await hass.async_block_till_done()
+    hass.http.async_register_static_paths.assert_awaited_once()
+    assert reg.await_count == 2
+    # removed before each registration (and once on unload during the reload)
+    assert remove.call_count >= 3
+
+
+async def test_handle_safe_area_omitted_on_older_home_assistant(hass: HomeAssistant) -> None:
+    hass.http = MagicMock()
+    hass.http.async_register_static_paths = AsyncMock()
+    calls = []
+
+    async def old_register_panel(
+        hass,
+        frontend_url_path,
+        webcomponent_name,
+        sidebar_title=None,
+        sidebar_icon=None,
+        js_url=None,
+        module_url=None,
+        embed_iframe=False,
+        trust_external=False,
+        config=None,
+        require_admin=False,
+        config_panel_domain=None,
+    ):
+        calls.append(module_url)
+
+    with (
+        patch("homeassistant.components.panel_custom.async_register_panel", new=old_register_panel),
+        patch("homeassistant.components.frontend.async_remove_panel"),
+    ):
+        await _setup(hass)
+    assert len(calls) == 1

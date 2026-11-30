@@ -120,8 +120,9 @@ PANEL_JS = "home-dashboard-panel.js"
 STATIC_URL = f"/{DOMAIN}/static"
 STATIC_REGISTERED_KEY = f"{DOMAIN}_static_registered"
 
-# Integration entities the panel renders, by translation key (resolved to the
-# actual entity ids at setup so user renames keep working).
+# Integration entities the panel renders, by translation key. They are resolved
+# to the actual entity ids from the registry when the panel registers (setup or
+# reload), so a rename takes effect after reloading the integration.
 PANEL_ENTITY_KEYS = {
     "security": "sensor",
     "attention": "sensor",
