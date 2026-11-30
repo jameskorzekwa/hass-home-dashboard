@@ -1,6 +1,11 @@
 {
   "domain": "home_dashboard",
   "name": "Home Dashboard",
+  "after_dependencies": [
+    "frontend",
+    "http",
+    "panel_custom"
+  ],
   "codeowners": [
     "@jameskorzekwa"
   ],
@@ -12,5 +17,5 @@
   "issue_tracker": "https://github.com/jameskorzekwa/hass-home-dashboard/issues",
   "requirements": [],
   "single_config_entry": true,
-  "version": "0.1.0"
+  "version": "0.2.0"
 }

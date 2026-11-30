@@ -16,6 +16,12 @@ repos:
         language: system
         types: [python]
         files: ^(custom_components|tests)/.*\.py$
+      - id: panel-js
+        name: panel JS syntax + unit tests
+        entry: bash -c 'node --check custom_components/home_dashboard/frontend/home-dashboard-panel.js && node --test tests/js/*.test.mjs'
+        language: system
+        pass_filenames: false
+        files: \.(m?js)$
       - id: pytest
         name: pytest (full suite, pre-push)
         entry: python3 -m pytest tests/ -q

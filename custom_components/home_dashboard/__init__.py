@@ -1,8 +1,8 @@
 """The Home Dashboard integration.
 
-Phase 1: a rules engine that turns the house's raw entities into a security
-verdict, actionable attention items, a bedtime checklist and a time-of-day
-context, exposed as entities. Phase 2 adds the "Home" panel that renders them.
+A rules engine that turns the house's raw entities into a security verdict,
+actionable attention items, a bedtime checklist and a time-of-day context
+(exposed as entities), plus the "Home" sidebar panel that renders them.
 """
 
 from __future__ import annotations
@@ -14,6 +14,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 
+from . import panel
 from .const import CONF_PEOPLE, ENGINE_KEY, HOUSE, SIGNAL_UPDATED
 from .engine import HouseEngine
 from .rules import HouseConfig, NamedEntity
@@ -49,6 +50,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: HomeDashboardConfigEntry
     hass.data[ENGINE_KEY] = engine
     entry.async_on_unload(entry.add_update_listener(_async_options_updated))
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
+    await panel.async_register(hass, entry.entry_id, engine.house)
     return True
 
 
@@ -61,4 +63,5 @@ async def async_unload_entry(hass: HomeAssistant, entry: HomeDashboardConfigEntr
     unloaded = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
     if unloaded:
         hass.data.pop(ENGINE_KEY, None)
+        panel.async_unregister(hass)
     return unloaded
