@@ -50,6 +50,13 @@ jobs:
           pip install -r requirements_test.txt
       - name: Run tests with coverage
         run: pytest tests/ -v --tb=short --cov=custom_components --cov-report=term-missing
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Panel JS syntax and unit tests
+        run: |
+          node --check custom_components/home_dashboard/frontend/home-dashboard-panel.js
+          node --test tests/js/*.test.mjs
 
   hacs:
     name: HACS

@@ -5,12 +5,17 @@ dashboard. It answers "is everything OK?" first and keeps controls one tap away.
 
 It ships in phases:
 
-1. **Rules engine (this release).** Turns raw entities into a few meaningful ones:
+1. **Rules engine.** Turns raw entities into a few meaningful ones:
    a security verdict, actionable attention items, a bedtime checklist and a
    time-of-day context. Automations, notifications and voice can use them too.
-2. **Home panel.** A responsive, dependency-free web panel (phone: bottom tabs;
-   laptop: left rail) that renders the status view. It is styled to match the
-   Shade Dashboard, with an automatic dark variant after dusk.
+2. **Home panel (0.2).** A responsive, dependency-free web panel (phone: bottom
+   tabs; laptop: left rail) at `/home-dashboard`, shown in the sidebar as
+   **Home**. It renders the status view: security verdict, needs-attention items,
+   climate, weather (Ambient station now + Open-Meteo forecast), presence, and a
+   context card (morning Wake Up, bedtime checklist, away summary). It is styled
+   to match the Shade Dashboard and switches to a warm dark variant after dusk or
+   when Home Assistant is in dark mode. It does not change the default dashboard.
+   Until phase 3, the Rooms/Climate/Security/Shades tabs open the existing dashboards.
 3. Rooms, Security and Climate control views; then More/Health and a house-sitter mode.
 
 ## Entities
@@ -53,6 +58,15 @@ resolves it). The list attributes are excluded from the recorder.
 The house map (which entities are doors, garages, openings and so on) lives in
 `custom_components/home_dashboard/const.py`.
 
+## Panel
+
+- Served from `custom_components/home_dashboard/frontend/` at `/home_dashboard/static/`
+  (Instrument Sans is bundled under the SIL Open Font License, see `OFL.txt`).
+- The panel config (entity ids resolved from the registry, people, floors, the
+  climate/weather/routine map in `const.PANEL_LAYOUT`) is passed by the integration.
+- Actions call services directly; locks, garages, Leave and Return Home ask for
+  confirmation. Tapping an entity opens Home Assistant's own more-info dialog.
+
 ## Install
 
 Marketplace/HACS → custom repository → this repo (category *Integration*) →
@@ -65,6 +79,8 @@ Home Dashboard**.
 pip install -r requirements_test.txt
 ruff check custom_components tests && ruff format --check custom_components tests
 pytest
+node --check custom_components/home_dashboard/frontend/home-dashboard-panel.js
+node --test tests/js/*.test.mjs
 ```
 
 CI runs lint, tests, Hassfest and HACS validation on every push and PR. Every
