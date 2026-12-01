@@ -38,15 +38,9 @@ HOUSE = HouseConfig(
         DoorConfig(
             "front",
             "Front door",
-            locks=(
-                ("lock.front_hallway_front_door_ble", "Yale BLE"),
-                ("lock.front_hallway_front_door", "August"),
-                ("lock.front_hallway_front_door_homekit", "HomeKit"),
-            ),
-            contacts=(
-                "binary_sensor.front_hallway_front_door_ble_state",
-                "binary_sensor.front_hallway_front_door_state",
-            ),
+            # Aqara Smart Lock U400 over Matter (replaced the Yale lock 2026-12). It
+            # exposes no door-position sensor, so the front door has no contact.
+            locks=(("lock.front_hallway_front_door_lock", "Aqara"),),
         ),
         DoorConfig(
             "back",
