@@ -247,15 +247,15 @@ def test_door_since_is_the_oldest_unlocked_source() -> None:
 
 def test_lock_action_skips_unavailable_sources() -> None:
     s = base()
-    s["lock.front_hallway_front_door_ble"] = st("unavailable")
-    s["lock.front_hallway_front_door"] = st("unlocked")
+    s["lock.mud_room_back_door_ble"] = st("unavailable")
+    s["lock.mud_room_back_door"] = st("unlocked")
     issue = run(s).security.issues[0]
-    assert issue.action and issue.action.target == ("lock.front_hallway_front_door",)
+    assert issue.action and issue.action.target == ("lock.mud_room_back_door",)
 
 
 def test_jammed_lock_is_alert_and_not_fixed_by_sleep() -> None:
     s = base()
-    s["lock.front_hallway_front_door_ble"] = st("jammed")
+    s["lock.front_hallway_front_door_lock"] = st("jammed")
     issue = run(s).security.issues[0]
     assert issue.title == "Front door lock jammed"
     assert issue.severity is Severity.ALERT
@@ -274,7 +274,7 @@ def test_all_lock_sources_offline_is_unknown_not_locked() -> None:
 
 def test_one_offline_source_does_not_raise_an_issue() -> None:
     s = base()
-    s["lock.front_hallway_front_door_homekit"] = st("unavailable")
+    s["lock.mud_room_back_door"] = st("unavailable")
     assert run(s).security.level == LEVEL_OK
 
 
@@ -412,12 +412,14 @@ def test_lock_batteries() -> None:
     s["sensor.mud_room_back_door_security_keypad_battery"] = st(
         "25", device_class="battery", friendly_name="Back Door Security Keypad Battery"
     )
-    s["sensor.front_hallway_front_door_battery"] = st("18", device_class="battery", friendly_name="Front Door Battery")
+    s["sensor.front_hallway_front_door_lock_battery"] = st(
+        "18", device_class="battery", friendly_name="Front Door Lock Battery"
+    )
     s["sensor.mud_room_vacuum_battery_level"] = st("3", device_class="battery")
     s["sensor.garage_rav4_ev_battery_level"] = st("2", device_class="battery")
     s["sensor.kitchen_door_battery_bad"] = st("unavailable", device_class="battery")
     items = run(s).attention
-    assert [i.title for i in items] == ["Back Door BLE battery 0%", "Front Door battery 18%"]
+    assert [i.title for i in items] == ["Back Door BLE battery 0%", "Front Door Lock battery 18%"]
     assert items[0].severity is Severity.WARN
     assert items[1].severity is Severity.INFO
     assert "sensor.mud_room_vacuum_battery_level" not in critical_battery_entities(s, HOUSE)
@@ -425,11 +427,13 @@ def test_lock_batteries() -> None:
 
 def test_battery_edge_cases() -> None:
     s = base()
-    s["sensor.front_hallway_front_door_battery"] = st("nan", device_class="battery", friendly_name="Front Door Battery")
+    s["sensor.front_hallway_front_door_lock_battery"] = st(
+        "nan", device_class="battery", friendly_name="Front Door Lock Battery"
+    )
     s["sensor.backyard_outdoor_thermometer_battery"] = st("3", device_class="battery")
     s["sensor.kitchen_clock_battery"] = st("3", device_class="battery")
     assert run(s).attention == ()
-    assert critical_battery_entities(s, HOUSE) == ["sensor.front_hallway_front_door_battery"]
+    assert critical_battery_entities(s, HOUSE) == ["sensor.front_hallway_front_door_lock_battery"]
 
 
 def test_laundry_finished_uses_run_status() -> None:
@@ -528,7 +532,7 @@ def test_attributes_are_json_serializable() -> None:
     json.dumps(report.context.as_dict())
     door = report.security.as_attributes()["doors"][0]
     assert door["sources"][0] == {
-        "label": "Yale BLE",
-        "entity_id": "lock.front_hallway_front_door_ble",
+        "label": "Aqara",
+        "entity_id": "lock.front_hallway_front_door_lock",
         "state": "locked",
     }

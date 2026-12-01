@@ -40,7 +40,7 @@ resolves it). The list attributes are excluded from the recorder.
   as unknown, never as closed or locked.
 - **Severity rises after dusk and when nobody is home.** A garage open more than
   15 minutes, or a door/window open more than 10, is an alert even in daytime.
-- **Doors merge their lock sources** (e.g. Yale BLE, August cloud, HomeKit). Any
+- **Doors merge their lock sources** (e.g. Yale BLE and the August cloud). Any
   unlocked source makes the door unlocked; a split is flagged as
   "lock sources disagree"; all sources offline is "lock offline".
 - **Attention** covers household fixes that are not security: car unlocked at
