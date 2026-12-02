@@ -421,7 +421,7 @@ ha-icon { --mdc-icon-size:20px; display:inline-flex; }
 .floorhead { display:none; align-items:center; gap:8px; font-size:12px; letter-spacing:1.3px; text-transform:uppercase; color:var(--muted); font-weight:700; padding:0 4px; min-height:30px; }
 .root.w-tablet .floors { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); align-items:start; }
 .root.w-wide .floors { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); align-items:start; }
-.root.w-wide .floorhead { display:flex; }
+.root.w-wide .floorhead, .root.w-tablet .floorhead { display:flex; }
 .root.w-wide .floor-seg { display:none; }
 .room { background:var(--surface); border:1px solid var(--line); border-radius:18px; padding:13px 13px 12px; box-shadow:var(--shadow); }
 .room.pinned { border-color:color-mix(in oklab,var(--accent) 35%,var(--line)); }
@@ -522,7 +522,11 @@ ha-icon { --mdc-icon-size:20px; display:inline-flex; }
 .root:not(.v-home) .tabs { display:none; }
 .root.w-wide .view { padding-bottom:40px; }
 .root.w-wide .tabs, .root.w-wide .compact-only { display:none; }
-.root.w-wide .toast, .root:not(.v-home) .toast { bottom:24px; }
+.root.w-wide .toast, .root:not(.v-home) .toast { bottom:calc(24px + env(safe-area-inset-bottom,0px)); }
+.pane { padding-bottom:calc(40px + env(safe-area-inset-bottom,0px)); }
+.root:not(.w-phone) .pane:not(.fill) { padding-bottom:calc(40px + env(safe-area-inset-bottom,0px)); }
+.pane.fill { padding-bottom:env(safe-area-inset-bottom,0px) !important; }
+.seg button[disabled] { opacity:.5; cursor:default; }
 .root.w-wide:not(.narrow) .hdr .menu { display:none; }
 .root.w-wide.v-home .rail { display:flex; flex-direction:column; gap:14px; width:236px; flex-shrink:0; background:var(--rail); border-right:1px solid var(--line); padding:22px 16px; overflow-y:auto; }
 .rail .brand { font-size:21px; font-weight:700; letter-spacing:-.2px; }
@@ -607,7 +611,10 @@ export class HomeDashboardPanel extends Base {
     this._hass = hass;
     if (first) this._subscribeForecast();
     this._feedEmbeds();
-    this._maybeRender(false);
+    // Coalesce bursts of state updates into one render per frame.
+    if (this._raf) return;
+    const run = () => { this._raf = null; this._maybeRender(false); };
+    this._raf = typeof requestAnimationFrame !== "undefined" ? requestAnimationFrame(run) : (run(), null);
   }
 
   connectedCallback() {
@@ -685,8 +692,11 @@ export class HomeDashboardPanel extends Base {
         { type: "weather/subscribe_forecast", entity_id: entity, forecast_type: type },
       );
       p.catch(() => {
-        this._forecastError = true;
+        // Release the other (possibly successful) subscription too, then retry both.
+        const all = this._unsubs;
         this._unsubs = [];
+        all.forEach((q) => Promise.resolve(q).then((u) => typeof u === "function" && u()).catch(() => {}));
+        this._forecastError = true;
         this._maybeRender(true);
         clearTimeout(this._forecastRetry);
         this._forecastRetry = setTimeout(() => this.isConnected && this._subscribeForecast(), 60000);
@@ -697,6 +707,7 @@ export class HomeDashboardPanel extends Base {
 
   _maybeRender(force) {
     if (!this._built || !this._hass || !this._cfg) return;
+    if (this._pointerDown && !force) { this._deferred = true; return; }
     let changed = force;
     if (this._view === "rooms" && this._hass.entities !== this._lastEntities) { this._lastEntities = this._hass.entities; changed = true; }
     for (const id of this._watched()) {
@@ -751,7 +762,13 @@ export class HomeDashboardPanel extends Base {
     this.shadowRoot.addEventListener("click", (ev) => this._onClick(ev));
     this.shadowRoot.addEventListener("contextmenu", (ev) => this._onContext(ev));
     this.shadowRoot.addEventListener("pointerdown", (ev) => this._onPointerDown(ev));
-    ["pointerup", "pointercancel", "pointerleave"].forEach((t) => this.shadowRoot.addEventListener(t, () => clearTimeout(this._holdTimer)));
+    this.shadowRoot.addEventListener("pointermove", (ev) => this._onPointerMove(ev));
+    // Leaving the chip cancels a hold (pointerleave does not bubble; pointerout does).
+    this.shadowRoot.addEventListener("pointerout", (ev) => {
+      const chip = ev.target.closest && ev.target.closest("[data-toggle]");
+      if (chip && !chip.contains(ev.relatedTarget)) { clearTimeout(this._holdTimer); this._holdStart = null; }
+    });
+    ["pointerup", "pointercancel"].forEach((t) => this.shadowRoot.addEventListener(t, () => this._onPointerEnd()));
     const initial = viewFromPath(this._route && this._route.path, this._viewKeys());
     this._view = initial;
   }
@@ -781,22 +798,27 @@ export class HomeDashboardPanel extends Base {
     if (this._main) this._scroll[this._view] = this._main.scrollTop;
     const entering = view !== this._view;
     this._view = view;
-    if (entering && view === "climate" && this._az) this._airzoneToZones();
     this._applyViewClasses();
     this._feedEmbeds();
+    if (entering && view === "climate" && this._az) this._airzoneToZones();
     this._render();
     if (this._main) this._main.scrollTop = this._scroll[view] || 0;
   }
 
   _go(view) {
+    if (view === this._view) return;
     const prefix = (this._route && this._route.prefix) || "/home-dashboard";
-    if (view === "home" && this._cameFromHome) {
-      this._cameFromHome = false;
-      history.back();
-      return;
+    const st = typeof history !== "undefined" ? history.state : null;
+    if (view === "home") {
+      // Came here from Home inside the app: go back, so browser back/forward stay natural.
+      if (st && st.hdFromHome) { history.back(); return; }
+      this._navigate(prefix);
+    } else if (this._view === "home") {
+      this._navigate(`${prefix}/${view}`, { state: { hdFromHome: true } });
+    } else {
+      // Switching between sub-dashboards replaces the entry (keeps the "from Home" marker).
+      this._navigate(`${prefix}/${view}`, { replace: true, state: st });
     }
-    this._cameFromHome = view !== "home" && this._view === "home";
-    this._navigate(view === "home" ? prefix : `${prefix}/${view}`);
     this._setView(view);
   }
 
@@ -809,11 +831,11 @@ export class HomeDashboardPanel extends Base {
       this._renderChrome();
       if (this._view === "home") this._renderHome();
       else {
-        this._renderSubHeader();
         if (this._view === "rooms") this._renderRooms();
         else if (this._view === "security") this._renderSecurity();
         else if (this._view === "climate") this._renderClimate();
         else if (this._view === "shades") this._renderShades();
+        this._renderSubHeader();
       }
     } catch (err) {
       console.error("home-dashboard-panel render failed", err);
@@ -861,6 +883,9 @@ export class HomeDashboardPanel extends Base {
     this._subHdr.innerHTML = `<button class="back" data-view="home" aria-label="Back to Home">${I("mdi:chevron-left")}Home</button>
       <div class="sh-title"><h1>${esc(v.name)}</h1>${sub ? `<div class="sub2">${esc(sub)}</div>` : ""}</div>
       <div class="switch">${this._views().map((x) => `<button class="${x.key === this._view ? "on" : ""}" data-view="${x.key}">${I(x.icon)}${esc(x.name)}${x.key === "security" && secCount ? ` <span class="pill warn" style="padding:0 6px;font-size:11px">${secCount}</span>` : ""}</button>`).join("")}</div>`;
+    const sw = this._subHdr.querySelector(".switch");
+    const on = sw && sw.querySelector("button.on");
+    if (sw && on && sw.scrollWidth > sw.clientWidth) sw.scrollLeft = Math.max(0, on.offsetLeft - (sw.clientWidth - on.offsetWidth) / 2);
   }
 
   _subtitle(view) {
@@ -1095,7 +1120,7 @@ export class HomeDashboardPanel extends Base {
     const pane = this._panes.rooms;
     const rc = this._cfg.rooms || {};
     const areaNames = { ...(this._cfg.area_names || {}) };
-    Object.entries(this._hass.areas || {}).forEach(([id, a]) => { if (!areaNames[id] && a && a.name) areaNames[id] = a.name; });
+    Object.entries(this._hass.areas || {}).forEach(([id, a]) => { if (a && a.name) areaNames[id] = a.name; });
     const model = buildRooms(this._hass.states, this._hass.entities || {}, this._hass.devices || {}, rc, areaNames);
     this._roomIds = model.entityIds;
     this._roomModel = model;
@@ -1149,7 +1174,7 @@ export class HomeDashboardPanel extends Base {
     const alarm = this._v(sc.alarm);
     const alarmCard = `<div class="card"><h2>${I("mdi:shield-home-outline")} Alarm <span class="grow"></span><span style="text-transform:none;letter-spacing:0;font-weight:600">${esc(this._a(sc.alarm, "lastArmedBy") ? `Last armed by ${String(this._a(sc.alarm, "lastArmedBy")).split(" ")[0]}` : "")}</span></h2>
       <div class="seg" style="margin-top:12px">${[["disarmed", "Disarmed", "mdi:shield-off-outline", "alarm_disarm", true], ["armed_home", "Home", "mdi:shield-home", "alarm_arm_home", false], ["armed_away", "Away", "mdi:shield-lock", "alarm_arm_away", true]]
-        .map(([v, n, i, svc, conf]) => `<button class="${alarm === v ? "on" : ""}" data-alarm="${svc}" data-label="${esc(n)}" ${conf ? 'data-needs-confirm="1"' : ""}>${I(i)} ${esc(n)}</button>`).join("")}</div>
+        .map(([v, n, i, svc, conf]) => `<button class="${alarm === v ? "on" : ""}" data-alarm="${svc}" data-label="${esc(n)}" ${conf ? 'data-needs-confirm="1"' : ""} ${this._pending.has("alarm") ? "disabled" : ""}>${I(i)} ${esc(n)}</button>`).join("")}</div>
       <div class="note">${isBad(alarm) ? "Alarm panel offline" : `Now: ${esc(alarmLabelJs(alarm))}`}${alarm && alarm.startsWith("arming") ? " · arming…" : ""}</div></div>`;
     const doors = (a.doors || []).map((d, idx) => {
       const ok = d.lock === "locked";
@@ -1211,7 +1236,8 @@ export class HomeDashboardPanel extends Base {
     if (this._az) return this._az;
     const slot = this._panes.climate.querySelector(".az-slot");
     if (!customElements.get("airzone-schedules-card")) {
-      slot.innerHTML = `<div class="card"><div class="empty">The Airzone card is not loaded (the Airzone Cloud Schedules integration provides it).</div></div>`;
+      slot.innerHTML = `<div class="card"><div class="empty">Loading the Airzone card… (the Airzone Cloud Schedules integration provides it)</div></div>`;
+      this._whenDefined("airzone-schedules-card");
       return null;
     }
     const host = document.createElement("div");
@@ -1250,8 +1276,9 @@ export class HomeDashboardPanel extends Base {
   }
 
   _renderClimate() {
+    const fresh = !this._az;
     const az = this._ensureAirzone();
-    if (az) az.card.hass = this._hass;
+    if (az && fresh) az.card.hass = this._hass;
     const extra = this._panes.climate.querySelector(".climate-extra");
     const cl = this._cfg.climate || {};
     const cards = [];
@@ -1324,39 +1351,72 @@ export class HomeDashboardPanel extends Base {
     const slot = this._panes.shades.querySelector(".shade-slot");
     if (!this._shade) {
       if (!customElements.get("shade-dashboard-card")) {
-        slot.innerHTML = `<div class="empty">The Shades card is not loaded (the Shade Dashboard integration provides it).</div>`;
+        slot.innerHTML = `<div class="empty">Loading the Shades card… (the Shade Dashboard integration provides it)</div>`;
+        this._whenDefined("shade-dashboard-card");
         return;
       }
       const card = document.createElement("shade-dashboard-card");
       const pname = (this._cfg.shades || {}).panel || "shades";
       const panel = this._hass.panels && this._hass.panels[pname];
-      if (panel) card.panel = panel;
+      if (panel) { card.panel = panel; this._shadeHasPanel = true; }
       slot.innerHTML = "";
       slot.appendChild(card);
       this._shade = card;
+      this._shade.hass = this._hass;
+    } else if (!this._shadeHasPanel) {
+      const panel = this._hass.panels && this._hass.panels[(this._cfg.shades || {}).panel || "shades"];
+      if (panel) { this._shade.panel = panel; this._shadeHasPanel = true; }
     }
-    this._shade.hass = this._hass;
+  }
+
+  _whenDefined(tag) {
+    this._waiting = this._waiting || new Set();
+    if (this._waiting.has(tag) || typeof customElements === "undefined") return;
+    this._waiting.add(tag);
+    customElements.whenDefined(tag).then(() => { this._waiting.delete(tag); this._render(); });
   }
 
   _feedEmbeds() {
     if (!this._hass) return;
-    if (this._view === "climate" && this._az) this._az.card.hass = this._hass;
-    if (this._view === "shades" && this._shade) this._shade.hass = this._hass;
+    // An exception inside an embedded card must not stall this panel's own updates.
+    try {
+      if (this._view === "climate" && this._az) this._az.card.hass = this._hass;
+      if (this._view === "shades" && this._shade) this._shade.hass = this._hass;
+    } catch (err) {
+      console.error("home-dashboard-panel: embedded card failed", err);
+    }
   }
 
   /* ---- interaction ---- */
   _onPointerDown(ev) {
+    this._pointerDown = true;
+    // If the release happens outside this panel we never see it: stop deferring renders anyway.
+    clearTimeout(this._pdSafety);
+    this._pdSafety = setTimeout(() => this._onPointerEnd(), 2000);
     const t = ev.target.closest("[data-toggle]");
     clearTimeout(this._holdTimer);
     if (!t || (ev.button !== undefined && ev.button !== 0)) return;
     this._held = false;
+    this._holdStart = { x: ev.clientX, y: ev.clientY };
     this._holdTimer = setTimeout(() => { this._held = true; this._moreInfo(t.dataset.toggle); }, LONG_PRESS_MS);
+  }
+  _onPointerMove(ev) {
+    const s = this._holdStart;
+    if (s && Math.hypot(ev.clientX - s.x, ev.clientY - s.y) > 10) { clearTimeout(this._holdTimer); this._holdStart = null; }
+  }
+  _onPointerEnd() {
+    clearTimeout(this._pdSafety);
+    clearTimeout(this._holdTimer);
+    this._holdStart = null;
+    this._pointerDown = false;
+    if (this._deferred) { this._deferred = false; setTimeout(() => this._maybeRender(false), 0); }
   }
   _onContext(ev) {
     const t = ev.target.closest("[data-toggle]");
     if (!t) return;
     ev.preventDefault();
     clearTimeout(this._holdTimer);
+    if (this._held) return; // the long-press timer already opened it
     this._held = true;
     this._moreInfo(t.dataset.toggle);
   }
@@ -1379,6 +1439,7 @@ export class HomeDashboardPanel extends Base {
     if (t.dataset.floor) { this._floor = t.dataset.floor; return this._render(); }
     if (t.dataset.alloff) return this._allOff(t.dataset.alloff);
     if (t.dataset.alarm) {
+      if (this._pending.has("alarm")) return this._toast("Alarm command in progress");
       const run = () => this._busyCall(`alarm`, "alarm_control_panel", t.dataset.alarm, { entity_id: (this._cfg.security || {}).alarm }, `${t.dataset.label} sent`, 8000);
       return t.dataset.needsConfirm ? this._confirm(t.dataset.label === "Disarmed" ? "Disarm" : `Arm ${t.dataset.label.toLowerCase()}`, t.dataset.label === "Disarmed" ? "Turn the alarm off?" : "Arm the alarm in Away mode? Motion inside will trigger it.", run) : run();
     }
@@ -1501,9 +1562,10 @@ export class HomeDashboardPanel extends Base {
     clearTimeout(this._toastT);
     this._toastT = setTimeout(() => t.classList.remove("show"), 2600);
   }
-  _navigate(path) {
-    history.pushState(null, "", path);
-    window.dispatchEvent(new CustomEvent("location-changed", { detail: { replace: false } }));
+  _navigate(path, { replace = false, state = null } = {}) {
+    if (replace) history.replaceState(state, "", path);
+    else history.pushState(state, "", path);
+    window.dispatchEvent(new CustomEvent("location-changed", { detail: { replace } }));
   }
   _moreInfo(entityId) {
     if (!entityId) return;
