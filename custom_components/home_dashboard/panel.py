@@ -9,6 +9,7 @@ import os
 from typing import Any
 
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import area_registry as ar
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import floor_registry as fr
 
@@ -47,6 +48,10 @@ def build_panel_config(hass: HomeAssistant, entry_id: str, house: HouseConfig) -
     config["entities"] = resolve_entities(hass, entry_id)
     config["people"] = [{"entity_id": p.entity_id, "name": p.name} for p in house.people]
     config["floor_names"] = {floor.floor_id: floor.name for floor in fr.async_get(hass).async_list_floors()}
+    config["area_names"] = {area.id: area.name for area in ar.async_get(hass).async_list_areas()}
+    # Fallback for the embedded Airzone card if its own panel is not registered.
+    airzone = hass.config_entries.async_entries("airzone_cloud")
+    config["climate"]["airzone_config_entry"] = airzone[0].entry_id if airzone else None
     config["config_entry"] = entry_id
     return config
 

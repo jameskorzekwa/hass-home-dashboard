@@ -64,8 +64,17 @@ async def test_setup_registers_static_files_and_panel(hass: HomeAssistant) -> No
     assert config["floor_names"] == {"upstairs": "Upstairs"}
     assert config["weather"]["forecast"] == "weather.home"
     assert config["config_entry"] == entry.entry_id
-    # every tab is a real path until the custom views ship
-    assert all(tab["path"].startswith("/") for tab in config["tabs"])
+    # every sub-dashboard is a custom view inside the panel (no built-in dashboards)
+    assert [v["key"] for v in config["views"]] == ["rooms", "climate", "security", "shades"]
+    assert all("path" not in v for v in config["views"])
+    assert "tabs" not in config and "rooms_path" not in config
+    assert not any(link["path"] in ("/testing-areas", "/security", "/climate", "/shades") for link in config["links"])
+    assert config["climate"]["airzone_panel"] == "airzone-schedules"
+    assert config["climate"]["airzone_config_entry"] is None  # no airzone_cloud entry in the test instance
+    assert config["shades"] == {"panel": "shades"}
+    assert isinstance(config["area_names"], dict)
+    assert config["security"]["garages"][0]["entity_id"] == "cover.garage_main_garage_door"
+    assert all(cam["snapshot"].startswith("camera.") for cam in config["security"]["cameras"])
 
     with patch("homeassistant.components.frontend.async_remove_panel") as remove:
         assert await hass.config_entries.async_unload(entry.entry_id)
@@ -132,3 +141,12 @@ async def test_handle_safe_area_omitted_on_older_home_assistant(hass: HomeAssist
     ):
         await _setup(hass)
     assert len(calls) == 1
+
+
+async def test_panel_config_finds_the_airzone_entry(hass: HomeAssistant) -> None:
+    airzone = MockConfigEntry(domain="airzone_cloud", data={}, title="Airzone")
+    airzone.add_to_hass(hass)
+    with patch.object(panel, "async_register", new=AsyncMock(return_value=True)):
+        entry = await _setup(hass)
+    config = panel.build_panel_config(hass, entry.entry_id, entry.runtime_data.house)
+    assert config["climate"]["airzone_config_entry"] == airzone.entry_id
