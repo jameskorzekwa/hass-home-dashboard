@@ -17,9 +17,16 @@ STRUCTURE
 - `panel.py` — serves `frontend/` at `/home_dashboard/static`, (re)registers panel
   `home-dashboard` with config from `const.PANEL_LAYOUT` + registry-resolved entity ids,
   people, floor names. Failures are caught (never break the engine). Removed on unload.
-- `frontend/home-dashboard-panel.js` — web component; pure helpers exported for
-  `tests/js/*.test.mjs` (node --test). Re-renders only when watched state objects change,
-  on forecast pushes (`weather/subscribe_forecast`) and a 30 s tick.
+- `frontend/home-dashboard-panel.js` — web component (one app): Home hub + drill-in views
+  rooms/climate/security/shades routed from the panel `route` (`viewFromPath`). Pure helpers
+  exported for `tests/js/*.test.mjs` (node --test). Re-renders the current view only when its
+  watched state objects change, on forecast pushes, after actions and a 30 s tick.
+  Width classes `w-phone|w-tablet|w-wide` come from a ResizeObserver — do NOT use CSS
+  container queries/containment on ancestors of embedded cards (breaks their fixed menus).
+- Climate embeds `airzone-schedules-card` inside its own shadow host (`.az-host`), recoloured
+  via theme variables; it opens on Zones via `withAirzoneTab` (temporarily sets the shared
+  localStorage key `az-active-tab`, then restores it). Shades embeds `shade-dashboard-card`
+  with `hass.panels.shades` (its layout). Both elements persist across view switches.
 
 CONVENTIONS
 - Rules emit `since` timestamps, never "N min" strings (UI formats ages).

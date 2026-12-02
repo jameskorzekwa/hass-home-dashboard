@@ -125,27 +125,138 @@ PANEL_ENTITY_KEYS = {
     "security_problem": "binary_sensor",
 }
 
-# Until the Rooms/Climate/Security views ship (phase 3), these tabs open the
-# existing dashboards.
+# Everything the panel renders, besides the rules-engine entities. All views are
+# custom and live inside the panel: /home-dashboard (Home) and the drill-in
+# sub-dashboards /home-dashboard/<view>.
 PANEL_LAYOUT: dict = {
-    "security": {"alarm": HOUSE.alarm, "path": "/security"},
-    "rooms_path": "/testing-areas",
-    "tabs": [
-        {"key": "rooms", "name": "Rooms", "icon": "mdi:lightbulb-group-outline", "path": "/testing-areas"},
-        {"key": "climate", "name": "Climate", "icon": "mdi:thermostat", "path": "/climate"},
-        {"key": "security", "name": "Security", "icon": "mdi:shield-home-outline", "path": "/security"},
-        {"key": "shades", "name": "Shades", "icon": "mdi:blinds-horizontal", "path": "/shades"},
+    "views": [
+        {"key": "rooms", "name": "Rooms", "icon": "mdi:lightbulb-group-outline"},
+        {"key": "climate", "name": "Climate", "icon": "mdi:thermostat"},
+        {"key": "security", "name": "Security", "icon": "mdi:shield-home-outline"},
+        {"key": "shades", "name": "Shades", "icon": "mdi:blinds-horizontal"},
     ],
+    # Separate dashboards that are not part of this one (opened in place).
     "links": [
-        {"title": "Shades", "path": "/shades"},
-        {"title": "Airzone", "path": "/airzone-schedules"},
-        {"title": "Weather", "path": "/weather-wall"},
-        {"title": "Casita RV", "path": "/casita-rv"},
-        {"title": "Bambu Lab", "path": "/bambu-lab"},
-        {"title": "Areas", "path": "/testing-areas"},
+        {"title": "Weather", "path": "/weather-wall", "icon": "mdi:weather-partly-cloudy"},
+        {"title": "Casita RV", "path": "/casita-rv", "icon": "mdi:rv-truck"},
+        {"title": "Bambu Lab", "path": "/bambu-lab", "icon": "mdi:printer-3d"},
     ],
+    "rooms": {
+        # Floors in display order; areas without lights, fans or playing media are skipped.
+        "floors": [
+            {
+                "key": "upstairs",
+                "name": "Upstairs",
+                "areas": [
+                    "main_bedroom",
+                    "main_bathroom",
+                    "james_office",
+                    "kyle_s_office",
+                    "austin_bedroom",
+                    "austin_guest_bathroom",
+                    "hallway",
+                    "laundry_room",
+                ],
+            },
+            {
+                "key": "main_floor",
+                "name": "Main",
+                "areas": [
+                    "kitchen",
+                    "living_room",
+                    "dining_room",
+                    "pantry",
+                    "stairs",
+                    "guest_bedroom_1",
+                    "southwest_bathroom",
+                    "front_hallway",
+                    "mud_room",
+                    "garage",
+                    "workshop",
+                ],
+            },
+            {"key": "basement", "name": "Basement", "areas": ["basement", "rec_room", "lower_stairs", "wine_rack"]},
+            {"key": "outside", "name": "Outside", "areas": ["front_yard", "back_yard"]},
+        ],
+        "pinned": ["kitchen"],
+        # Lights that are parts of a group, device indicator LEDs, camera floodlights, etc.
+        "exclude": r"camera_(cloud_)?light|lightstrip_\d|hue_light_\d|msr_2|lamp_output|x1_carbon|zwa_2|led_ring|^light\.rv_",
+        "fan_exclude": r"x1_carbon|fireplace_fan",
+        "temperature": {
+            "main_bedroom": "sensor.main_bedroom_switchbot_hub_temperature",
+            "james_office": "sensor.james_office_humidity_sensor_temperature",
+            "basement": "sensor.basement_basement_presence_sensor_temperature",
+            "living_room": "sensor.main_floor_temperature",
+        },
+    },
+    "security": {
+        "alarm": HOUSE.alarm,
+        "garages": [{"name": g.name, "entity_id": g.entity_id} for g in HOUSE.garages],
+        "openings": [{"name": o.name, "entity_id": o.entity_id} for o in HOUSE.openings],
+        "dog_door": HOUSE.dog_door,
+        "safety": [{"name": s.name, "entity_id": s.entity_id} for s in HOUSE.safety],
+        "cameras": [
+            {
+                "name": "Front door",
+                "snapshot": "camera.front_yard_front_door_doorbell_snapshot",
+                "live": "camera.front_yard_front_door_doorbell_live_view",
+                "featured": True,
+            },
+            {
+                "name": "Front yard",
+                "snapshot": "camera.front_yard_camera_snapshot",
+                "live": "camera.front_yard_camera_live_view",
+            },
+            {
+                "name": "Garage side",
+                "snapshot": "camera.front_yard_garage_side_camera_snapshot",
+                "live": "camera.front_yard_garage_side_camera_live_view",
+            },
+            {
+                "name": "Back yard",
+                "snapshot": "camera.back_yard_camera_snapshot",
+                "live": "camera.back_yard_camera_live_view",
+            },
+            {
+                "name": "Back yard 2",
+                "snapshot": "camera.back_yard_camera_2_snapshot",
+                "live": "camera.back_yard_camera_2_live_view",
+            },
+            {
+                "name": "Deck side",
+                "snapshot": "camera.back_yard_deck_side_camera_snapshot",
+                "live": "camera.back_yard_deck_side_camera_live_view",
+            },
+            {
+                "name": "Upper deck",
+                "snapshot": "camera.back_yard_upper_deck_camera_snapshot",
+                "live": "camera.back_yard_upper_deck_camera_live_view",
+            },
+            {"name": "Garage", "snapshot": "camera.garage_camera_snapshot", "live": "camera.garage_camera_live_view"},
+            {"name": "Bird watch", "snapshot": "camera.front_yard_bird_watch", "live": "camera.front_yard_bird_watch"},
+            {
+                "name": "Main floor",
+                "snapshot": "camera.living_room_main_floor_camera_snapshot",
+                "live": "camera.living_room_main_floor_camera_live_view",
+                "indoor": True,
+            },
+            {
+                "name": "Upstairs",
+                "snapshot": "camera.upstairs_hallway_upstairs_camera_snapshot",
+                "live": "camera.upstairs_hallway_upstairs_camera_live_view",
+                "indoor": True,
+            },
+            {
+                "name": "Basement",
+                "snapshot": "camera.basement_camera_snapshot",
+                "live": "camera.basement_camera_live_view",
+                "indoor": True,
+            },
+        ],
+    },
     "climate": {
-        "path": "/climate",
+        # Embedded as-is: the Airzone schedules/zones card (hass-airzone-cloud-schedules).
+        "airzone_panel": "airzone-schedules",
         "zones": [
             {"name": "Upstairs", "entity_id": "climate.attic_upstairs_hvac"},
             {"name": "Main floor", "entity_id": "climate.basement_main_floor_hvac"},
@@ -153,14 +264,20 @@ PANEL_LAYOUT: dict = {
         ],
         "fireplaces": [
             {
-                "name": "Living room fire",
+                "name": "Living room fireplace",
+                "short": "Living room fire",
                 "entity_id": "climate.living_room_fireplace_mode",
                 "switch": "switch.living_room_fireplace",
+                "flame": "number.living_room_fireplace_flame_height",
+                "fan": "number.living_room_fireplace_fan_speed",
             },
             {
-                "name": "Basement fire",
+                "name": "Basement fireplace",
+                "short": "Basement fire",
                 "entity_id": "climate.basement_fireplace_thermostat",
                 "switch": "switch.basement_fireplace_fireplace",
+                "flame": "number.basement_fireplace_flame_height",
+                "fan": "number.basement_fireplace_fan_speed",
             },
         ],
         "radiant": [
@@ -172,10 +289,18 @@ PANEL_LAYOUT: dict = {
             {"name": "James's side", "entity_id": "climate.main_bedroom_james_eight_sleep_side_climate"},
             {"name": "Kyle's side", "entity_id": "climate.main_bedroom_kyle_eight_sleep_side_climate"},
         ],
+        "air": [
+            {
+                "name": "Living room purifier",
+                "entity_id": "fan.living_room_air_purifier",
+                "pm25": "sensor.living_room_air_purifier_pm2_5",
+            }
+        ],
         "outside": "sensor.kyle_office_weather_station_temperature",
         "away_schedule": "binary_sensor.is_away",
         "return_date": "input_datetime.return_home",
     },
+    "shades": {"panel": "shades"},
     "weather": {
         # Open-Meteo forecast; the Ambient station supplies "now".
         "forecast": "weather.home",

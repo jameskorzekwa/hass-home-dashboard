@@ -8,15 +8,24 @@ It ships in phases:
 1. **Rules engine.** Turns raw entities into a few meaningful ones:
    a security verdict, actionable attention items, a bedtime checklist and a
    time-of-day context. Automations, notifications and voice can use them too.
-2. **Home panel (0.2).** A responsive, dependency-free web panel (phone: bottom
-   tabs; laptop: left rail) at `/home-dashboard`, shown in the sidebar as
-   **Home**. It renders the status view: security verdict, needs-attention items,
-   climate, weather (Ambient station now + Open-Meteo forecast), presence, and a
-   context card (morning Wake Up, bedtime checklist, away summary). It is styled
-   to match the Shade Dashboard and switches to a warm dark variant after dusk or
-   when Home Assistant is in dark mode. It does not change the default dashboard.
-   Until phase 3, the Rooms/Climate/Security/Shades tabs open the existing dashboards.
-3. Rooms, Security and Climate control views; then More/Health and a house-sitter mode.
+2. **Home panel (0.2).** A responsive, dependency-free web panel at `/home-dashboard`,
+   shown in the sidebar as **Home** (the default dashboard is not changed).
+3. **Custom sub-dashboards (0.3).** Home is the hub (rail on a laptop, bottom tabs
+   on a phone); **Rooms**, **Climate**, **Security** and **Shades** are drill-in
+   views inside the same panel (`/home-dashboard/<view>`), each with a "‹ Home"
+   back control and quick switches. No view opens a built-in HA dashboard.
+   - **Rooms**: lights, fans and playing media by floor and room (from the area
+     registry), tap to toggle, press-and-hold for HA's more-info, All off per
+     room and floor, routines.
+   - **Climate**: the Airzone schedules/zones card (from
+     `hass-airzone-cloud-schedules`) embedded as-is and recoloured, opening on
+     Zones; below it fireplaces, radiant floors, bed sides and the air purifier.
+   - **Security**: verdict, alarm, doors with their lock sources, garage doors,
+     doors & windows, safety sensors and camera snapshots (tap for live).
+     Unlocking, opening a garage, disarming and arming away ask to confirm.
+   - **Shades**: the spatial Shades card (from `hass-shade-dashboard`) embedded as-is.
+   The look follows the Shade Dashboard (cream/ink/copper, Instrument Sans) with a
+   warm dark variant after dusk or when Home Assistant is in dark mode.
 
 ## Entities
 
@@ -62,8 +71,11 @@ The house map (which entities are doors, garages, openings and so on) lives in
 
 - Served from `custom_components/home_dashboard/frontend/` at `/home_dashboard/static/`
   (Instrument Sans is bundled under the SIL Open Font License, see `OFL.txt`).
-- The panel config (entity ids resolved from the registry, people, floors, the
-  climate/weather/routine map in `const.PANEL_LAYOUT`) is passed by the integration.
+- The panel config (entity ids resolved from the registry, people, floor and area
+  names, the Airzone config entry, and the rooms/security/climate/weather map in
+  `const.PANEL_LAYOUT`) is passed by the integration. The embedded Airzone and
+  Shades cards are the custom elements their own integrations load globally;
+  the Shades layout comes from that integration's panel config.
 - Actions call services directly; locks, garages, Leave and Return Home ask for
   confirmation. Tapping an entity opens Home Assistant's own more-info dialog.
 
